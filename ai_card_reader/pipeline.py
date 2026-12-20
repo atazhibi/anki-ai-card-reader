@@ -1,0 +1,201 @@
+"""From card text to an audio file on disk, with the audio cached. No Anki imports here.
+
+The words are first put into spoken form by the rules in text.py and the user's own
+pronunciation fixes, then spoken by the voice on this Mac (local_tts.py). Each spoken
+sentence is kept as one small audio file in the add-on's user_files/audio folder.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import threading
+from dataclasses import dataclass
+
+from . import local_tts, text as T
+
+
+@dataclass(frozen=True)
+class Settings:
+    voice: str        # one of local_tts.VOICES
+    voice_model: str  # names the model and the pronunciation rules; part of the cache key
+    blank_word: str
+    answer_whole_sentence: bool
+    max_chars: int
+    max_cache_mb: int
+
+
+@dataclass(frozen=True)
+class Lines:
+    """What a card says. `question` may carry hidden-answer marks; `answer` is used only
+    when the question has none (front/back cards)."""
+
+    question: str
+    answer: str = ""
+    extra: str = ""
+    # The card's hidden answers are revealed one at a time by clicking (AnKing's "One by one")
+    one_by_one: bool = False
+
+
+def _hash(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+class Pipeline:
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
+        self.audio_dir = os.path.join(folder, "audio")
+        os.makedirs(self.audio_dir, exist_ok=True)
+        self._lock = threading.Lock()
+        self._busy: dict[str, threading.Lock] = {}
+        self.local = local_tts.Engine(os.path.join(folder, "local"))
+        # The user's own fixes for the local voice: word -> how to say it (Tools > AI Card Reader)
+        self._words_path = os.path.join(folder, "pronunciations.json")
+        self._words: dict[str, str] = {}
+        self._words_read = -1.0
+
+    def _one_at_a_time(self, key: str) -> threading.Lock:
+        """A lock per piece of work, so the same sentence is never made twice at once."""
+        with self._lock:
+            if len(self._busy) > 500:
+                self._busy = {k: v for k, v in self._busy.items() if v.locked()}
+            return self._busy.setdefault(key, threading.Lock())
+
+    def user_words(self) -> dict[str, str]:
+        try:
+            changed = os.path.getmtime(self._words_path)
+        except OSError:
+            return {}
+        if changed != self._words_read:
+            try:
+                with open(self._words_path, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                self._words = {str(k): str(v) for k, v in loaded.items() if k and v}
+            except (OSError, ValueError, AttributeError):
+                self._words = {}
+            self._words_read = changed
+        return self._words
+
+    def set_user_word(self, word: str, say: str | None) -> None:
+        """Remembers how a word should be said by the local voice; None forgets it."""
+        words = {k: v for k, v in self.user_words().items() if k.lower() != word.lower()}
+        if say:
+            words[word] = say
+        with open(self._words_path, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted(words.items(), key=lambda kv: kv[0].lower())), f, ensure_ascii=False, indent=1)
+        self._words_read = -1.0
+
+    # Wording
+    ####################################################################
+
+    def speakable(self, s: Settings, text: str) -> str:
+        """The text as it is said: symbols, units and shorthand in words, with the user's
+        own pronunciation fixes applied. Hidden-answer marks are kept."""
+        return T.say_as(T.plain_speakable(T.shorten(text, s.max_chars)), self.user_words())
+
+    # Speaking
+    ####################################################################
+
+    def audio_path(self, s: Settings, spoken: str) -> str:
+        """Where the audio for this exact sentence and voice is (or would be) kept."""
+        h = _hash("local", s.voice_model, s.voice, "", spoken)  # same key as before 1.2, so old audio is reused
+        return os.path.join(self.audio_dir, h[:2], h + ".m4a")
+
+    def audio(self, s: Settings, spoken: str) -> str:
+        """Path to an audio file of the sentence, from the cache or freshly made."""
+        path = self.audio_path(s, spoken)
+        with self._one_at_a_time(path):
+            for existing in (path, path[:-4] + ".wav"):
+                if os.path.exists(existing):
+                    os.utime(existing)  # recently used files are kept longest
+                    return existing
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_wav = f"{path}.{threading.get_ident()}.wav"
+            self.local.speak_to(s.voice, spoken, tmp_wav)
+            return _compress(tmp_wav, path)
+
+    # A card side
+    ####################################################################
+
+    def spoken_text(self, s: Settings, lines: Lines, side: str) -> str:
+        """The exact words for one side of a card: "question", "answer" or "extra"."""
+        if side == "extra":
+            return self.speakable(s, lines.extra)
+        if side == "question":
+            return T.question_text(self.speakable(s, lines.question), s.blank_word)
+        if T.OPEN in lines.question:
+            return T.answer_text(self.speakable(s, lines.question), s.answer_whole_sentence)
+        return self.speakable(s, lines.answer)
+
+    def read_revealed(self, s: Settings, lines: Lines, index: int, count: int, shown: str) -> str | None:
+        """Audio for one hidden answer of a one-by-one card: the index-th of `count`.
+        `shown` is the text the card displays for it, used if the count doesn't fit ours."""
+        answers = T.MARKED.findall(self.speakable(s, lines.question))
+        if len(answers) == count and 0 <= index < count:
+            spoken = T.answer_text(answers[index], True)
+        else:
+            spoken = T.answer_text(self.speakable(s, shown), True)
+        if not any(ch.isalnum() for ch in spoken):
+            return None
+        return self.audio(s, spoken)
+
+    def read(self, s: Settings, lines: Lines, side: str) -> str | None:
+        """Path to the audio for one side of a card, or None if it has nothing to say."""
+        spoken = self.spoken_text(s, lines, side)
+        if not any(ch.isalnum() for ch in spoken):
+            return None
+        return self.audio(s, spoken)
+
+    # Housekeeping
+    ####################################################################
+
+    def trim(self, max_mb: int) -> None:
+        """Deletes the least recently played audio once the cache is over its size limit."""
+        files = []
+        for root, _, names in os.walk(self.audio_dir):
+            for name in names:
+                p = os.path.join(root, name)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                files.append((st.st_mtime, st.st_size, p))
+        total = sum(size for _, size, _ in files)
+        limit = max_mb * 1024 * 1024
+        for _, size, p in sorted(files):
+            if total <= limit * 0.9:
+                break
+            try:
+                os.remove(p)
+                total -= size
+            except OSError:
+                pass
+
+    def size_mb(self) -> float:
+        return sum(
+            os.path.getsize(os.path.join(root, n)) for root, _, names in os.walk(self.audio_dir) for n in names
+        ) / (1024 * 1024)
+
+
+def _compress(wav_path: str, m4a_path: str) -> str:
+    """Converts the WAV to a small AAC file with macOS's afconvert (about 8x smaller).
+    If that isn't possible the WAV is kept instead. Returns the path of the file kept."""
+    tmp = m4a_path + f".{threading.get_ident()}.tmp.m4a"
+    try:
+        subprocess.run(
+            ["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "64000", wav_path, tmp],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        os.replace(tmp, m4a_path)
+        os.remove(wav_path)
+        return m4a_path
+    except (OSError, subprocess.SubprocessError):
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        kept = m4a_path[:-4] + ".wav"
+        os.replace(wav_path, kept)
+        return kept

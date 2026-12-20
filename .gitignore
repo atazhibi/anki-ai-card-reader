@@ -1,0 +1,6 @@
+__pycache__/
+.DS_Store
+dist/
+meta.json
+ai_card_reader/user_files/*
+!ai_card_reader/user_files/README.txt

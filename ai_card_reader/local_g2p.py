@@ -1,0 +1,464 @@
+"""Turns text into the phonemes the local voice (Kokoro) speaks. No Anki imports here; this
+runs inside local_worker.py.
+
+Out of the box the voice guesses every word's sound from its spelling, which goes wrong for
+much of medicine ("achalasia", "pruritus", "difficile"). Here each word is instead looked up:
+
+  1. lexicon/medical.json        medical words, names and drugs the dictionary below lacks,
+                                 and which acronyms are said as words (HAART, ELISA)
+  2. lexicon/us_gold.json        the dictionary the voice was trained with (from the Misaki
+     lexicon/us_silver.json      project, Apache 2.0), about 180,000 words
+  3. endings (-s, -ed, -ing) of words found in 1 and 2
+  4. letter by letter, for acronyms and lab shorthand (IgA, SLE, mRNA)
+  5. a guess from the spelling (espeak), only when nothing above knows the word
+
+The lookup and word-ending rules follow Misaki's English G2P, without its grammar tagger: the
+few words whose sound depends on grammar ("presents", "use", "tear") are decided by the
+neighbouring words instead, tuned for how flashcards phrase things."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import unicodedata
+from typing import Callable
+
+PRIMARY, SECONDARY = "ˈ", "ˌ"
+STRESSES = SECONDARY + PRIMARY
+VOWELS = frozenset("AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻɐ")
+CONSONANTS = frozenset("bdfhjklmnpstvwzðŋɡɹɾʃʒʤʧθ")
+US_TAUS = frozenset("AIOWYiuæɑəɛɪɹʊʌ")
+KEEP_PUNCTUATION = frozenset(",.;:!?—…()\"“”")
+ENDS_PHRASE = frozenset(",.;:!?—…()")
+
+_TOKEN = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*|\d+(?:,\d{3})*(?:\.\d+)?(?:st|nd|rd|th)?(?![A-Za-z\d])|\d+|\s+|.", re.S)
+_NAME = re.compile(r"^(Mc|Mac|De|Di|Du|La|Le|Van|Von|St|O')[A-Z][a-z]+$")
+
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+        "sixteen seventeen eighteen nineteen").split()
+TENS = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split()
+ORDINALS = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
+            "nine": "ninth", "twelve": "twelfth"}
+
+# Words before which a heteronym is a verb ("may present", "to use") or a noun ("the use")
+VERB_BEFORE = frozenset("to can may might will would should must could not cannot does do did they we you who "
+                        "which typically usually often commonly classically generally initially also".split())
+NOUN_BEFORE = frozenset("a an the of in this its their his her no any with by for from on during after "
+                        "before and or drug alcohol tobacco substance".split())
+BE = frozenset("is are be was were been being not".split())
+# For these the dictionary's default is the wrong one for flashcards
+PREFER = {"presents": "VERB", "decreases": "VERB", "affects": "VERB", "progresses": "VERB",
+          "use": "NOUN", "abuse": "NOUN", "discharge": "NOUN", "transplant": "NOUN", "contents": "NOUN",
+          "content": "NOUN", "preload": "NOUN", "diffuse": "ADJ", "obligate": "ADJ"}
+TEARS_OF_THE_EYE = frozenset("production film duct ducts gland glands drop drops fluid".split())
+# Word beginnings that keep their sound when put in front of a known word ("hyper" + "calcemia").
+# Longest first, so "hyper" is tried before "hypo" has a chance at "hyperoxia".
+PREFIXES = sorted({
+    "non": "nˌɑn", "anti": "ˌænti", "hyper": "hˌIpəɹ", "hypo": "hˌIpO", "post": "pˌOst", "pre": "pɹˌi",
+    "sub": "sˌʌb", "mid": "mˌɪd", "supra": "sˌupɹə", "infra": "ˌɪnfɹə", "intra": "ˌɪntɹə", "inter": "ˌɪntəɹ",
+    "extra": "ˌɛkstɹə", "micro": "mˌIkɹO", "macro": "mˌækɹO", "peri": "pˌɛɹi", "para": "pˌɛɹə",
+    "retro": "ɹˌɛtɹO", "trans": "tɹˌænz", "pseudo": "sˌudO", "neuro": "nˌʊɹO", "cardio": "kˌɑɹdiO",
+    "nephro": "nˌɛfɹO", "hepato": "hˌɛpəɾO", "gastro": "ɡˌæstɹO", "osteo": "ˌɑstiO", "myo": "mˌIO",
+    "hemo": "hˌimO", "immuno": "ˌɪmjənO", "lympho": "lˌɪmfO", "thrombo": "θɹˌɑmbO", "endo": "ˌɛndO",
+    "exo": "ˌɛksO", "iso": "ˌIsO", "poly": "pˌɑli", "mono": "mˌɑnO", "multi": "mˌʌlti", "un": "ˌʌn",
+    "dys": "dˌɪs", "over": "ˌOvəɹ", "under": "ˌʌndəɹ", "semi": "sˌɛmi", "auto": "ˌɔɾO", "electro": "ᵻlˌɛktɹO",
+    "photo": "fˌOɾO", "chemo": "kˌimO", "radio": "ɹˌAdiO", "vaso": "vˌAzO", "broncho": "bɹˌɑŋkO",
+    "pneumo": "nˌumO", "cyto": "sˌIɾO", "hydro": "hˌIdɹO", "keto": "kˌiɾO", "glyco": "ɡlˌIkO",
+    "lipo": "lˌɪpO", "normo": "nˌɔɹmO", "hemi": "hˌɛmi", "ortho": "ˌɔɹθO", "ultra": "ˌʌltɹə",
+    "juxta": "ʤˌʌkstə", "epi": "ˌɛpi", "angio": "ˌænʤiO", "arterio": "ɑɹtˌɪɹiO", "athero": "ˌæθəɹO",
+    "cerebro": "səɹˌibɹO", "cranio": "kɹˌAniO", "entero": "ˌɛntəɹO", "fibro": "fˌIbɹO", "histo": "hˌɪstO",
+    "leuko": "lˌukO", "melano": "mˌɛlənO", "naso": "nˌAzO", "oculo": "ˌɑkjəlO", "patho": "pˌæθO",
+    "pharmaco": "fˌɑɹməkO", "phospho": "fˌɑsfO", "psycho": "sˌIkO", "sero": "sˌɪɹO", "spleno": "splˌinO",
+    "thyro": "θˌIɹO", "uro": "jˌʊɹO", "veno": "vˌinO", "musculo": "mˌʌskjəlO", "bio": "bˌIO",
+    "erythro": "əɹˌɪθɹO", "dermato": "dˌɜɹməɾO", "sclero": "sklˌɛɹO", "tracheo": "tɹˌAkiO",
+    "costo": "kˌɑstO", "sterno": "stˌɜɹnO", "thoraco": "θˌɔɹəkO", "cervico": "sˌɜɹvəkO",
+    "tubulo": "tˌubjəlO", "glomerulo": "ɡlOmˌɛɹjəlO", "vesico": "vˌɛsəkO", "uretero": "jʊɹˌiɾəɹO",
+    "hystero": "hˌɪstəɹO", "salpingo": "sælpˌɪŋɡO", "laryngo": "ləɹˌɪŋɡO", "pharyngo": "fəɹˌɪŋɡO",
+    "esophago": "ᵻsˌɑfəɡO", "duodeno": "dˌuədˌinO", "ileo": "ˌɪliO", "colo": "kˌOlO", "pancreatico": "pˌæŋkɹiˌæɾəkO",
+    "chole": "kˌOlə", "choledocho": "kəlˌɛdəkO", "spino": "spˌInO", "cortico": "kˌɔɹɾəkO",
+    "thalamo": "θˌæləmO", "ventriculo": "vɛntɹˌɪkjəlO", "atrio": "ˌAtɹiO", "sino": "sˌInO",
+    "lacto": "lˌæktO", "galacto": "ɡəlˌæktO", "fructo": "fɹˌʌktO", "amino": "əmˌinO", "nitro": "nˌItɹO",
+    "sulfo": "sˌʌlfO", "methyl": "mˌɛθᵊl", "acetyl": "əsˌiɾᵊl", "hydroxy": "hIdɹˌɑksi", "deoxy": "diˌɑksi",
+    "oxy": "ˌɑksi", "carboxy": "kɑɹbˌɑksi", "proto": "pɹˌOɾO", "meta": "mˌɛɾə", "tetra": "tˌɛtɹə",
+    "penta": "pˌɛntə", "hexa": "hˌɛksə", "oligo": "ˌɑləɡO", "pan": "pˌæn", "contra": "kˌɑntɹə",
+    "counter": "kˌWntəɹ", "circum": "sˌɜɹkəm", "ante": "ˌænti", "mal": "mˌæl", "mis": "mˌɪs",
+    "out": "ˌWt", "up": "ˌʌp", "down": "dˌWn", "self": "sˌɛlf", "well": "wˌɛl", "ill": "ˌɪl",
+    "co": "kˌO", "re": "ɹˌi", "de": "dˌi", "bi": "bˌI", "tri": "tɹˌI", "di": "dˌI",
+}.items(), key=lambda kv: -len(kv[0]))
+LEAD_THE_METAL = frozenset("poisoning toxicity exposure level levels paint pipes ingestion encephalopathy "
+                           "intoxication nephropathy lines line".split())
+
+
+def apply_stress(ps: str | None, stress: float | None) -> str | None:
+    """Misaki's stress adjustment: lowers, raises or adds the stress marks of one word."""
+    def restress(ps: str) -> str:
+        ips = list(enumerate(ps))
+        stresses = {i: next(j for j, v in ips[i:] if v in VOWELS) for i, p in ips if p in STRESSES}
+        for i, j in stresses.items():
+            ips[i] = (j - 0.5, ips[i][1])
+        return "".join(p for _, p in sorted(ips))
+
+    if stress is None or ps is None:
+        return ps
+    if stress < -1:
+        return ps.replace(PRIMARY, "").replace(SECONDARY, "")
+    if stress == -1 or (stress in (0, -0.5) and PRIMARY in ps):
+        return ps.replace(SECONDARY, "").replace(PRIMARY, SECONDARY)
+    if stress in (0, 0.5, 1) and all(s not in ps for s in STRESSES):
+        return restress(SECONDARY + ps) if any(v in ps for v in VOWELS) else ps
+    if stress >= 1 and PRIMARY not in ps and SECONDARY in ps:
+        return ps.replace(SECONDARY, PRIMARY)
+    if stress > 1 and all(s not in ps for s in STRESSES):
+        return restress(PRIMARY + ps) if any(v in ps for v in VOWELS) else ps
+    return ps
+
+
+def number_words(token: str) -> list[str]:
+    """How a number is said: "7.5" seven point five, "1,200" one thousand two hundred, "3rd" third."""
+    ordinal = token[-2:] in ("st", "nd", "rd", "th")
+    digits = (token[:-2] if ordinal else token).replace(",", "")
+    whole, _, decimals = digits.partition(".")
+    if len(whole) > 9 or (len(whole) > 1 and whole.startswith("0")):
+        words = [ONES[int(d)] for d in whole]
+    else:
+        words = _integer(int(whole))
+    if decimals:
+        words += ["point"] + [ONES[int(d)] for d in decimals]
+    if ordinal and words:
+        last = words[-1]
+        words[-1] = ORDINALS.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
+    return words
+
+
+def _integer(n: int) -> list[str]:
+    if n < 20:
+        return [ONES[n]]
+    if n < 100:
+        return [TENS[n // 10]] + ([ONES[n % 10]] if n % 10 else [])
+    if n < 1000:
+        return [ONES[n // 100], "hundred"] + (_integer(n % 100) if n % 100 else [])
+    for size, name in ((1_000_000, "million"), (1000, "thousand")):
+        if n >= size:
+            return _integer(n // size) + [name] + (_integer(n % size) if n % size else [])
+    return []
+
+
+def _grow(d: dict) -> dict:
+    """Adds the capitalised form of each lowercase entry and the reverse (as Misaki does)."""
+    e = {}
+    for k, v in d.items():
+        if len(k) < 2:
+            continue
+        if k == k.lower():
+            if k != k.capitalize():
+                e[k.capitalize()] = v
+        elif k == k.lower().capitalize():
+            e[k.lower()] = v
+    return {**e, **d}
+
+
+class G2P:
+    def __init__(self, lexicon_dir: str, fallback: Callable[[str], str] | None = None, british: bool = False) -> None:
+        self.british = british
+        self.fallback = fallback
+        region = "gb" if british else "us"
+        self.golds = _grow(self._load(lexicon_dir, f"{region}_gold.json"))
+        self.silvers = _grow(self._load(lexicon_dir, f"{region}_silver.json"))
+        medical = self._load(lexicon_dir, "medical.json")
+        self.medical: dict[str, str] = medical.get("words", {})
+        self.spoken_acronyms = frozenset(medical.get("spoken_acronyms", []))
+        self.letter_acronyms = frozenset(medical.get("letter_acronyms", []))
+        self.letters = {c: self.golds[c] for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        # Words that fell through to the spelling guess, and tokens said letter by letter:
+        # kept for finding gaps in the lexicon
+        self.guessed: dict[str, str] = {}
+        self.spelled: set[str] = set()
+
+    @staticmethod
+    def _load(folder: str, name: str) -> dict:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                return json.load(f)
+        except OSError:
+            return {}
+
+    # Looking a word up
+    ####################################################################
+
+    def spell(self, word: str) -> str | None:
+        """Letter by letter, with the main stress on the last letter: "SLE" as S-L-E."""
+        ps = [self.letters.get(c.upper()) for c in word if c.isalpha()]
+        if not ps or None in ps:
+            return None
+        joined = apply_stress("".join(ps), 0)
+        head, sep, tail = joined.rpartition(SECONDARY)
+        return head + PRIMARY + tail if sep else joined
+
+    def _choose(self, word: str, entry: dict, prev: str, nxt: str, at_end: bool) -> str | None:
+        """Picks among the pronunciations of a word whose sound depends on its role."""
+        lw = word.lower()
+        if "None" in entry:
+            return entry["None"] if at_end else entry["DEFAULT"]
+        verbish = prev in VERB_BEFORE or (len(prev) > 3 and prev.endswith("s") and prev not in NOUN_BEFORE and not prev.endswith(("ss", "us", "is")))
+        nounish = prev in NOUN_BEFORE or nxt == "of"
+        if lw in ("tear", "tears"):
+            eye = nxt in TEARS_OF_THE_EYE or prev == "artificial"
+            return entry["DEFAULT"] if eye else entry.get("VERB", entry["DEFAULT"])
+        if lw == "present":
+            verb = prev not in BE and (nxt in ("with", "as") or verbish)
+            return entry.get("VERB" if verb else "DEFAULT")
+        want = PREFER.get(lw)
+        if want == "VERB":
+            return entry.get("DEFAULT" if nounish else "VERB", entry["DEFAULT"])
+        if want in ("NOUN", "ADJ"):
+            return entry.get("DEFAULT" if verbish and prev not in ("also",) else want, entry["DEFAULT"])
+        if verbish and not nounish and "VERB" in entry:
+            return entry["VERB"]
+        if nounish and not verbish and "NOUN" in entry:
+            return entry["NOUN"]
+        return entry["DEFAULT"]
+
+    def is_known(self, word: str) -> bool:
+        if word in self.medical or word.lower() in self.medical or word in self.golds or word in self.silvers:
+            return True
+        if not word.replace("'", "").isalpha() or not word.isascii():
+            return False
+        return word == word.upper() and word.lower() in self.golds
+
+    def lookup(self, word: str, ctx: tuple[str, str, bool] = ("", "", False)) -> str | None:
+        ps = self.medical.get(word) or self.medical.get(word.lower())
+        if ps:
+            return ps
+        if word == word.upper() and word not in self.golds:
+            word = word.lower()
+        ps = self.golds.get(word)
+        if ps is None:
+            ps = self.silvers.get(word)
+        if isinstance(ps, dict):
+            ps = self._choose(word, ps, *ctx)
+        return ps
+
+    def _s(self, stem: str | None) -> str | None:
+        if not stem:
+            return None
+        if stem[-1] in "ptkfθ":
+            return stem + "s"
+        if stem[-1] in "szʃʒʧʤ":
+            return stem + ("ɪ" if self.british else "ᵻ") + "z"
+        return stem + "z"
+
+    def _ed(self, stem: str | None) -> str | None:
+        if not stem:
+            return None
+        if stem[-1] in "pkfθʃsʧ":
+            return stem + "t"
+        if stem[-1] == "d":
+            return stem + ("ɪ" if self.british else "ᵻ") + "d"
+        if stem[-1] != "t":
+            return stem + "d"
+        if self.british or len(stem) < 2:
+            return stem + "ɪd"
+        if stem[-2] in US_TAUS:
+            return stem[:-1] + "ɾᵻd"
+        return stem + "ᵻd"
+
+    def _ing(self, stem: str | None) -> str | None:
+        if not stem:
+            return None
+        if not self.british and len(stem) > 1 and stem[-1] == "t" and stem[-2] in US_TAUS:
+            return stem[:-1] + "ɾɪŋ"
+        return stem + "ɪŋ"
+
+    def word(self, word: str, ctx: tuple[str, str, bool] = ("", "", False)) -> str | None:
+        """A plain word from the lexicons, or built from a known word and an ending."""
+        if self.is_known(word):
+            ps = self.lookup(word, ctx)
+            if ps:
+                return ps
+        if word.endswith("s'") and self.is_known(word[:-2] + "'s"):
+            return self.lookup(word[:-2] + "'s", ctx)
+        # -s
+        stem = None
+        if len(word) > 2 and word.endswith("s") and not word.endswith("ss") and self.is_known(word[:-1]):
+            stem = word[:-1]
+        elif (word.endswith("'s") or (len(word) > 4 and word.endswith("es"))) and self.is_known(word[:-2]):
+            stem = word[:-2]
+        elif len(word) > 4 and word.endswith("ies") and self.is_known(word[:-3] + "y"):
+            stem = word[:-3] + "y"
+        if stem:
+            return self._s(self.lookup(stem, ctx))
+        # -ed
+        if word.endswith("d") and not word.endswith("dd") and self.is_known(word[:-1]):
+            return self._ed(self.lookup(word[:-1], ctx))
+        if word.endswith("ed") and not word.endswith("eed") and self.is_known(word[:-2]):
+            return self._ed(self.lookup(word[:-2], ctx))
+        # -ing
+        if word.endswith("ing"):
+            for stem in (word[:-3], word[:-3] + "e"):
+                if len(stem) > 1 and self.is_known(stem):
+                    return self._ing(self.lookup(stem, ctx))
+            if re.search(r"([bcdgklmnprstvxz])\1ing$|cking$", word) and self.is_known(word[:-4]):
+                return self._ing(self.lookup(word[:-4], ctx))
+        return None
+
+    def compound(self, word: str) -> str | None:
+        """A known word with a common beginning in front: "hypercalcemia", "postgastrectomy"."""
+        lower = word.lower()
+        for prefix, sound in PREFIXES:
+            rest = lower[len(prefix):]
+            if lower.startswith(prefix) and len(rest) >= 5:
+                ps = self.word(rest) or (self.compound(rest) if len(rest) >= 8 else None)
+                if ps and PRIMARY in ps:
+                    return sound + ps
+        return None
+
+    def _guess(self, word: str) -> str:
+        if word not in self.guessed:
+            self.guessed[word] = self.fallback(word) if self.fallback else ""
+        return self.guessed[word]
+
+    def _letters(self, word: str) -> str:
+        self.spelled.add(word)
+        return self.spell(word) or ""
+
+    def _shorthand(self, word: str, ctx: tuple[str, str, bool]) -> str | None:
+        """Acronyms and lab shorthand: said as a word if listed, otherwise letter by letter."""
+        if word in self.medical:
+            return self.medical[word]
+        if word in self.spoken_acronyms:
+            return self.word(word.lower(), ctx) or self._guess(word.lower())
+        plural = re.fullmatch(r"([A-Z]{2,})s", word)
+        if plural:
+            return self._s(self._shorthand(plural.group(1), ctx))
+        if word in self.letter_acronyms:
+            return self._letters(word)
+        # mnemonics and emphasis are written in capitals too: "MUDPILES", "WITHOUT", "ExudaTes"
+        if len(word) >= 4 and (word.isupper() or not _NAME.match(word)) and not re.search(r"[a-z]{3}[A-Z]{2}|[A-Z]{2}[a-z]{3}", word):
+            if self.is_known(word.lower()):
+                ps = self.lookup(word.lower(), ctx)
+                if ps:
+                    return ps
+        if word.isupper():
+            return self._letters(word)
+        # an acronym with an ending, as in ATPase or GABAergic
+        tailed = re.fullmatch(r"([A-Z]{2,})([a-z]{3,})", word)
+        if tailed:
+            tail = self.word(tailed.group(2), ctx)
+            if tail:
+                return self._shorthand(tailed.group(1), ctx) + " " + tail
+        if any(c.isupper() for c in word[1:]) and not _NAME.match(word):
+            return self._letters(word)
+        return None
+
+    def sound(self, text: str, glued: bool, ctx: tuple[str, str, bool], future_vowel: bool | None) -> str:
+        """Phonemes of one run of letters. `glued` means it touches a digit, as "CD" in CD4."""
+        word = unicodedata.normalize("NFKC", text).replace("’", "'")
+        lower = word.lower()
+        prev, nxt, at_end = ctx
+        exact = self.medical.get(word)
+        if exact:
+            return exact
+        # the little words whose sound depends on what follows
+        if word == "a" or (word == "A" and not prev and nxt and nxt.islower()):
+            return "ɐ"
+        if lower == "an" and word != "AN":
+            return "ɐn"
+        if word in ("to", "To"):
+            return {None: self.golds["to"], False: "tə", True: "tʊ"}[future_vowel]
+        if word in ("the", "The"):
+            return "ði" if future_vowel else "ðə"
+        if lower == "lead" and nxt in LEAD_THE_METAL:
+            return "lˈɛd"
+        if len(word) == 1:
+            return (self.golds.get(word) if word.islower() and not glued else None) or self.spell(word) or ""
+        short = self._shorthand(word, ctx)
+        if short is not None:
+            return short
+        if glued and len(word) <= 3 and not self.is_known(lower):
+            return self._letters(word)
+        # ordinary words
+        stress = None if word == lower else 0.5
+        ps = self.word(word, ctx)
+        if ps is None and word != lower:
+            ps = self.word(lower, ctx)
+        if ps is not None:
+            return apply_stress(ps, stress) or ""
+        if len(word) <= 4 and not re.search(r"[aeiouyAEIOUY]", word):
+            return self._letters(word)  # shorthand with no vowel can only be letters: "bp", "kg"
+        return self.compound(word) or self._guess(word)
+
+    # A whole text
+    ####################################################################
+
+    def phonemes(self, text: str) -> str:
+        tokens = _TOKEN.findall(text.replace("‘", "'"))
+        kinds = ["word" if t[0].isalpha() else "number" if t[0].isdigit() else "space" if t.isspace() else "other" for t in tokens]
+        words = [(i, t.lower()) for i, (t, k) in enumerate(zip(tokens, kinds)) if k == "word"]
+        before = {i: words[n - 1][1] if n else "" for n, (i, _) in enumerate(words)}
+        after = {i: words[n + 1][1] if n + 1 < len(words) else "" for n, (i, _) in enumerate(words)}
+
+        out = [""] * len(tokens)
+        future_vowel: bool | None = None  # whether the next sound is a vowel; None at a pause
+        for i in range(len(tokens) - 1, -1, -1):
+            token, kind = tokens[i], kinds[i]
+            if kind == "space":
+                out[i] = " "
+                continue
+            if kind == "other":
+                if token in KEEP_PUNCTUATION:
+                    out[i] = token
+                    if token in ENDS_PHRASE:
+                        future_vowel = None
+                elif token in "-–/_+*=":
+                    out[i] = " "
+                continue
+            if kind == "number":
+                ps = " ".join(self.word(w) or "" for w in number_words(token))
+            else:
+                nxt_i = next((j for j in range(i + 1, len(tokens)) if kinds[j] != "space"), None)
+                prev_i = next((j for j in range(i - 1, -1, -1) if kinds[j] != "space"), None)
+                # a pause follows at the end of the text and before punctuation
+                at_end = nxt_i is None or (kinds[nxt_i] == "other" and tokens[nxt_i] in ENDS_PHRASE)
+                starts = prev_i is None or (kinds[prev_i] == "other" and tokens[prev_i] in ENDS_PHRASE)
+                prev = "" if starts else before[i]
+                glued = (i > 0 and kinds[i - 1] == "number") or (i + 1 < len(tokens) and kinds[i + 1] == "number")
+                ps = self.sound(token, glued, (prev, after[i], at_end), future_vowel)
+            # words and numbers written together ("CD4", "B12") are still separate sounds
+            if i + 1 < len(tokens) and kinds[i + 1] in ("word", "number"):
+                ps += " "
+            out[i] = ps
+            first = next((c for c in ps if c in VOWELS or c in CONSONANTS), None)
+            if first is not None:
+                future_vowel = first in VOWELS
+        joined = "".join(out)
+        joined = re.sub(r"\s+", " ", joined)
+        return re.sub(r"\s+([,.;:!?…)])", r"\1", joined).strip()
+
+
+def espeak_fallback(british: bool = False) -> Callable[[str], str]:
+    """The spelling-based guess, converted to the voice's own phoneme set (as Misaki does)."""
+    import phonemizer
+
+    backend = phonemizer.backend.EspeakBackend(
+        language="en-gb" if british else "en-us", preserve_punctuation=True, with_stress=True, tie="^"
+    )
+    swaps = sorted({
+        "ʔˌn̩": "tn", "ʔn̩": "tn", "ʔn": "tn", "ʔ": "t", "a^ɪ": "I", "a^ʊ": "W", "d^ʒ": "ʤ", "e^ɪ": "A",
+        "e": "A", "t^ʃ": "ʧ", "ɔ^ɪ": "Y", "ə^l": "ᵊl", "ʲo": "jo", "ʲə": "jə", "ʲ": "", "ɚ": "əɹ", "r": "ɹ",
+        "x": "k", "ç": "k", "ɐ": "ə", "ɬ": "l", "̃": "",
+    }.items(), key=lambda kv: -len(kv[0]))
+
+    def guess(word: str) -> str:
+        found = backend.phonemize([word])
+        ps = found[0].strip() if found else ""
+        for old, new in swaps:
+            ps = ps.replace(old, new)
+        ps = re.sub(r"(\S)̩", r"ᵊ\1", ps).replace("̩", "")
+        if british:
+            ps = ps.replace("e^ə", "ɛː").replace("iə", "ɪə").replace("ə^ʊ", "Q")
+        else:
+            ps = ps.replace("o^ʊ", "O").replace("ɜːɹ", "ɜɹ").replace("ɜː", "ɜɹ").replace("ɪə", "iə").replace("ː", "")
+        return ps.replace("o", "ɔ").replace("^", "")
+
+    return guess

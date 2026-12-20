@@ -1,0 +1,37 @@
+{
+    "enabled": true,
+    "local_voice": "af_heart",
+    "speed": 1.2,
+    "read_question": true,
+    "read_answer": true,
+    "answer_whole_sentence": false,
+    "read_extra_after_answer": false,
+    "blank_word": "blank",
+    "question_fields": [
+        "Text",
+        "Front",
+        "Question"
+    ],
+    "answer_fields": [
+        "Back",
+        "Answer"
+    ],
+    "extra_fields": [
+        "Extra",
+        "Back Extra"
+    ],
+    "one_by_one_fields": [
+        "One by one"
+    ],
+    "extra_shortcut": "x",
+    "toggle_shortcut": "Shift+R",
+    "prefetch_cards": 2,
+    "max_chars": 1200,
+    "max_cache_mb": 2000,
+    "phone_sync": false,
+    "phone_auto_days": 2,
+    "phone_auto_new": 100,
+    "phone_notetypes": [],
+    "phone_tts_was_on": [],
+    "local_offered": false
+}
