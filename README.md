@@ -34,7 +34,7 @@ using the AnKing Step deck, and it works with any deck.
 
 ## Install
 
-From AnkiWeb: Tools > Add-ons > Get Add-ons, then enter the code from the add-on's AnkiWeb page.
+From [AnkiWeb](https://ankiweb.net/shared/info/495706806): in Anki choose Tools > Add-ons > Get Add-ons and enter the code **495706806**.
 Or download `ai_card_reader.ankiaddon` from the Releases page and double-click it.
 
 Restart Anki. The add-on offers to download the voice (about 500 MB, a few minutes; you can
