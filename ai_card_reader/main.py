@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import os
 import sys
 import time
+import traceback
 import urllib.parse
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable
@@ -16,7 +18,7 @@ from anki.sound import SoundOrVideoTag, TTSTag
 from aqt import gui_hooks, mw
 from aqt.qt import QAction, QDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, qconnect
 from aqt.sound import av_player
-from aqt.utils import askUser, showInfo, tooltip
+from aqt.utils import askUser, showInfo, showText, tooltip
 
 from . import local_tts, phone, text as T
 from .local_tts import LocalError
@@ -27,6 +29,54 @@ FOLDER = os.path.join(os.path.dirname(__file__), "user_files")
 
 pipeline = Pipeline(FOLDER)
 workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai_card_reader")
+
+ERROR_LOG = os.path.join(FOLDER, "errors.log")
+
+
+def note_problem(where: str) -> None:
+    """Writes the error being handled to the log and tells the user once in a while. Anki would
+    otherwise show its "encountered a problem" box, which says nothing about what happened."""
+    global last_error
+    details = traceback.format_exc()
+    try:
+        if os.path.exists(ERROR_LOG) and os.path.getsize(ERROR_LOG) > 300_000:
+            os.remove(ERROR_LOG)
+        with open(ERROR_LOG, "a", encoding="utf-8") as f:
+            f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}  {where}\n{details}")
+    except OSError:
+        pass
+    print("AI Card Reader:", where, details)
+    message = "AI Card Reader ran into a problem and carried on. Details: Tools > AI Card Reader > Show error log."
+    if message != last_error[0] or time.time() - last_error[1] > 600:
+        last_error = (message, time.time())
+        try:
+            tooltip(message, period=6000)
+        except Exception:
+            pass
+
+
+def safely(fn: Callable, fallback: Any = None) -> Callable:
+    """The same function, except that an error is logged instead of reaching Anki."""
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            note_problem(getattr(fn, "__name__", "an action"))
+            return fallback(*args, **kwargs) if callable(fallback) else fallback
+
+    return run
+
+
+def show_error_log() -> None:
+    try:
+        with open(ERROR_LOG, encoding="utf-8") as f:
+            text = f.read()[-6000:]
+    except OSError:
+        text = ""
+    showText(text or "No problems have been recorded.", title="AI Card Reader: error log", copyBtn=True)
+
 
 # Work already asked for, so a prefetched side isn't requested twice
 jobs: dict[tuple, Future] = {}
@@ -105,6 +155,9 @@ def request(s: Settings, lines: Lines, side: str) -> Future:
 
 
 def work(s: Settings, lines: Lines, side: str) -> str | None:
+    if side == "reveals":
+        pipeline.prepare_reveals(s, lines)
+        return None
     return pipeline.read(s, lines, side)
 
 
@@ -159,7 +212,7 @@ def say(card: Card, side: str, replace: bool = False, then: Callable[[], None] |
         if then:
             then()
 
-    request(s, lines, side).add_done_callback(lambda job: mw.taskman.run_on_main(lambda: ready(job)))
+    request(s, lines, side).add_done_callback(lambda job: mw.taskman.run_on_main(safely(lambda: ready(job))))
 
 
 def prepare(card: Card, sides: tuple[str, ...], c: dict[str, Any]) -> None:
@@ -171,7 +224,8 @@ def prepare(card: Card, sides: tuple[str, ...], c: dict[str, Any]) -> None:
     if lines is None:
         return
     for side in sides:
-        request(s, lines, side)
+        # a one-by-one card never says its whole answer: its hidden answers are said one at a time
+        request(s, lines, "reveals" if side == "answer" and lines.one_by_one else side)
 
 
 def prepare_upcoming(showing: Card, c: dict[str, Any]) -> None:
@@ -180,7 +234,7 @@ def prepare_upcoming(showing: Card, c: dict[str, Any]) -> None:
         side for side, wanted in (("question", "read_question"), ("answer", "read_answer")) if c.get(wanted, True)
     )
     if c.get("read_answer", True):
-        prepare(showing, ("answer",), c)  # (a one-by-one card's answers are short and made as they are revealed)
+        prepare(showing, ("answer",), c)
     if count <= 0 or not sides:
         return
     try:
@@ -326,7 +380,7 @@ def say_revealed(card: Card, index: int, shown: str, replace: bool = True) -> No
             (av_player.play_tags if replace else av_player.append_tags)([tag])
 
     job = workers.submit(pipeline.read_revealed, s, lines, index, count, shown)
-    job.add_done_callback(lambda job: mw.taskman.run_on_main(lambda: ready(job)))
+    job.add_done_callback(lambda job: mw.taskman.run_on_main(safely(lambda: ready(job))))
 
 
 def say_extra(replace: bool = True) -> None:
@@ -606,10 +660,10 @@ def fix_pronunciation() -> None:
     ):
         button = QPushButton(label)
         button.setAutoDefault(False)
-        qconnect(button.clicked, lambda _checked=False, run=run: run())
+        qconnect(button.clicked, safely(lambda _checked=False, run=run: run()))
         buttons.addWidget(button)
     layout.addLayout(buttons)
-    qconnect(word.editingFinished, show_saved)
+    qconnect(word.editingFinished, safely(show_saved))
     show_saved()
     dialog.resize(560, dialog.sizeHint().height())
     dialog.show()
@@ -644,7 +698,7 @@ def refresh_menu() -> None:
 def add(menu_: QMenu, label: str, run: Callable[[], None], checkable: bool = False) -> QAction:
     action = QAction(label, menu_)
     action.setCheckable(checkable)
-    qconnect(action.triggered, lambda _checked=False: run())
+    qconnect(action.triggered, safely(lambda _checked=False: run()))
     menu_.addAction(action)
     return action
 
@@ -652,7 +706,7 @@ def add(menu_: QMenu, label: str, run: Callable[[], None], checkable: bool = Fal
 menu = QMenu("AI Card Reader", mw)
 toggle_action = QAction("Read cards aloud", menu)
 toggle_action.setCheckable(True)
-qconnect(toggle_action.triggered, set_enabled)
+qconnect(toggle_action.triggered, safely(set_enabled))
 menu.addAction(toggle_action)
 
 speed_menu = menu.addMenu("Speed")
@@ -668,19 +722,22 @@ for group_, voices_ in local_tts.VOICES.items():
 add(menu, "Fix a pronunciation…", fix_pronunciation)
 add(menu, "Test the voice", test_voice)
 install_action = add(menu, "Install the voice…", install_local_voice)
+add(menu, "Show error log", show_error_log)
 refresh_menu()
 mw.form.menuTools.addMenu(menu)
 
-gui_hooks.reviewer_did_show_question.append(on_question)
-gui_hooks.reviewer_did_show_answer.append(on_answer)
-gui_hooks.webview_did_receive_js_message.append(on_js_message)
-gui_hooks.audio_will_replay.append(on_replay)
-gui_hooks.reviewer_will_end.append(on_leave_review)
-gui_hooks.state_shortcuts_will_change.append(add_shortcuts)
-gui_hooks.av_player_will_play.append(set_speed)
-gui_hooks.profile_did_open.append(lambda: on_config_changed(config()))
-mw.addonManager.setConfigUpdatedAction(ADDON, on_config_changed)
-gui_hooks.profile_will_close.append(pipeline.local.stop)
+gui_hooks.reviewer_did_show_question.append(safely(on_question))
+gui_hooks.reviewer_did_show_answer.append(safely(on_answer))
+gui_hooks.webview_did_receive_js_message.append(safely(on_js_message, fallback=lambda handled, *rest: handled))
+gui_hooks.audio_will_replay.append(safely(on_replay))
+gui_hooks.reviewer_will_end.append(safely(on_leave_review))
+gui_hooks.state_shortcuts_will_change.append(safely(add_shortcuts))
+gui_hooks.av_player_will_play.append(safely(set_speed))
+gui_hooks.profile_did_open.append(safely(lambda: on_config_changed(config())))
+mw.addonManager.setConfigUpdatedAction(ADDON, safely(on_config_changed))
+gui_hooks.profile_will_close.append(safely(pipeline.local.stop))
+gui_hooks.profile_will_close.append(safely(pipeline.stop_extra_voices))
 atexit.register(pipeline.local.stop)
+atexit.register(pipeline.stop_extra_voices)
 
 from . import phone_sync  # noqa: E402,F401  (adds the iPhone and iPad part of the menu)

@@ -11,7 +11,6 @@ sentence at a time."""
 from __future__ import annotations
 
 import glob
-import hashlib
 import json
 import os
 import shutil
@@ -24,16 +23,28 @@ MODEL_NAME = "kokoro-v1.0"
 LEXICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lexicon")
 
 
+# Part of every stored reading's name. Change it only when the voice would say most things
+# differently: everything already made, on the Mac and for the phone, is then made again.
+PRONUNCIATION = "4e149a4814"
+
+
 def voice_version() -> str:
-    """Names the model and the pronunciation rules, so stored audio is made again when either changes."""
-    stamp = hashlib.sha256()
-    for name in ("local_g2p.py", os.path.join("lexicon", "medical.json")):
-        try:
-            with open(os.path.join(os.path.dirname(LEXICON_DIR), name), "rb") as f:
-                stamp.update(f.read())
-        except OSError:
-            pass
-    return f"{MODEL_NAME}+{stamp.hexdigest()[:10]}"
+    return f"{MODEL_NAME}+{PRONUNCIATION}"
+
+
+def background_plan() -> tuple[int, int]:
+    """How many voices to run side by side for bulk work, and the processor threads for each.
+    Measured on an M2 Pro: three voices with three threads each make audio about 1.6 times as
+    fast as one voice, and more than that adds nothing."""
+    cores = os.cpu_count() or 4
+    try:
+        gigabytes = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+    except (ValueError, OSError, AttributeError):
+        gigabytes = 8
+    voices = max(1, min(3, cores // 4, int(gigabytes // 5)))  # each takes about 0.7 GB while it runs
+    return voices, max(2, (cores * 3 // 4) // voices)
+
+
 _RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 MODEL_FILES = {"kokoro-v1.0.onnx": 300_000_000, "voices-v1.0.bin": 20_000_000}  # name: smallest plausible size
 PACKAGES = ["kokoro-onnx>=0.5,<1", "soundfile"]
@@ -66,8 +77,10 @@ def _clean_env() -> dict[str, str]:
 
 
 class Engine:
-    def __init__(self, folder: str) -> None:
+    def __init__(self, folder: str, threads: int = 0, name: str = "worker") -> None:
         self.folder = folder
+        self.threads = threads  # processor threads the voice may use; 0 leaves it to the voice
+        self.name = name
         self.python = os.path.join(folder, "venv", "bin", "python")
         self.model_dir = os.path.join(folder, "model")
         self._lock = threading.Lock()
@@ -109,7 +122,7 @@ class Engine:
             raise LocalError("The local voice gave an unreadable answer.") from None
 
     def _log_path(self) -> str:
-        return os.path.join(self.folder, "worker.log")
+        return os.path.join(self.folder, f"{self.name}.log")
 
     def _start_locked(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -120,7 +133,7 @@ class Engine:
         try:
             with open(self._log_path(), "w") as log:
                 self._proc = subprocess.Popen(
-                    [self.python, worker, self.model_dir],
+                    [self.python, worker, self.model_dir, str(self.threads)],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=log,

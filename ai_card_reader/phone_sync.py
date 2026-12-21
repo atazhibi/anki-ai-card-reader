@@ -41,7 +41,7 @@ from .pipeline import Lines, Settings
 phones = phone.Phone(main.FOLDER)
 
 # Seconds of work per card that isn't in the cache yet, for the time estimate
-SECONDS_PER_CARD = 2.5
+SECONDS_PER_CARD = 1.6
 
 
 def is_on() -> bool:
@@ -130,6 +130,15 @@ def check_lines() -> None:
         tooltip("AI Card Reader put the phone audio line back into your card templates.")
 
 
+def reset_screens() -> None:
+    """Has Anki redraw the card on screen with the changed template. Other add-ons listen to
+    this too, and a problem in one of them must not stop us halfway."""
+    try:
+        mw.reset()
+    except Exception:
+        main.note_problem("refreshing Anki's screens after changing the card templates")
+
+
 def turn_on() -> None:
     c = main.config()
     notetypes = readable_notetypes()
@@ -162,13 +171,14 @@ def turn_on() -> None:
         phone_notetypes=sorted(set(c.get("phone_notetypes", [])) | {nt["id"] for nt in notetypes}),
         phone_tts_was_on=sorted(set(c.get("phone_tts_was_on", [])) | set(tts_off)),
     )
-    mw.reset()
+    reset_screens()
+    redraw_toolbar()
     refresh()
     showInfo(
         "Phone audio is on.\n\nThe cards due in the next few days are being prepared in the background now, "
         "and again each time Anki opens. Cards you hear on this Mac are added as you go. "
         "For a whole deck use Tools > AI Card Reader > iPhone and iPad > Prepare more cards.\n\n"
-        "Tools > AI Card Reader > iPhone and iPad > Show progress tells you when to sync."
+        "\"Phone audio\" in the bar at the top of Anki shows the progress and tells you when to sync."
     )
     auto_prepare(force=True)
     show_progress()
@@ -185,7 +195,7 @@ def turn_off() -> None:
     stop_job()
     remove_lines(c.get("phone_notetypes", []), c.get("phone_tts_was_on", []))
     main.change(phone_sync=False, phone_notetypes=[], phone_tts_was_on=[])
-    mw.reset()
+    reset_screens()
     names = phone.files_in(mw.col.media.dir())
     if names and askUser(
         f"Also delete the {len(names):,} audio files made for the phone?\n\n"
@@ -195,6 +205,7 @@ def turn_off() -> None:
     ):
         mw.col.media.trash_files(names)
         phones.forget(names)
+    redraw_toolbar()
     refresh()
     tooltip("Phone audio is off.")
 
@@ -205,11 +216,13 @@ def turn_off() -> None:
 
 
 class Job:
-    """Makes the phone files for a list of cards, one after another, on its own thread."""
+    """Makes the phone files for a list of cards in the background. The cards are taken in the
+    order given (the most urgent first) by several voices working side by side."""
 
     def __init__(self, items: list[tuple[int, Lines]], s: Settings, sides: tuple[str, ...], media_dir: str,
-                 speed: float, quiet: bool) -> None:
+                 speed: float, quiet: bool, urgent: int = 0) -> None:
         self.items, self.s, self.sides, self.media_dir, self.speed, self.quiet = items, s, sides, media_dir, speed, quiet
+        self.urgent = min(urgent, len(items))  # how many at the front are due today
         self.done = 0      # cards gone through
         self.made = 0      # files written or replaced
         self.skipped = 0   # cards that couldn't be read
@@ -218,44 +231,107 @@ class Job:
         self.finished = False
         self.started = time.time()
         self.stale: list[str] = []  # files that should no longer exist (see one-by-one below)
+        self.work_done = 0   # cards that needed new audio, and when the first of them started,
+        self.work_began = 0.0  # for an honest estimate of the time left
+        self.told_urgent = False
+        self._next = 0
+        self._failures = 0
+        self._lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ai_card_reader_phone", daemon=True).start()
 
     def _run(self) -> None:
-        failures_in_a_row = 0
         try:
-            for card_id, lines in self.items:
-                if self.cancelled or self.error:
-                    break
-                try:
-                    for side in self.sides:
-                        name = phone.file_name(card_id, side)
-                        if side == "answer" and lines.one_by_one:
-                            # its answers are revealed by tapping; a file would say them all at once
-                            if os.path.exists(os.path.join(self.media_dir, name)):
-                                self.stale.append(name)
-                            continue
-                        reading = main.pipeline.read(self.s, lines, side)
-                        if reading and phones.export(reading, self.media_dir, name, self.speed):
-                            self.made += 1
-                            file_made()
-                            if self.made == 1 and self.quiet:
-                                mw.taskman.run_on_main(lambda: tooltip(
-                                    "Preparing audio for your iPhone and iPad in the background. "
-                                    "Progress: Tools > AI Card Reader > iPhone and iPad.", period=6000))
-                    failures_in_a_row = 0
-                except LocalError as e:
-                    self.error = str(e)
-                except Exception as e:  # one unreadable card shouldn't stop the rest
-                    self.skipped += 1
-                    failures_in_a_row += 1
-                    if failures_in_a_row >= 10:
-                        self.error = f"Ten cards in a row failed. The last error: {e!r}"
-                self.done += 1
+            engines = main.pipeline.extra_voices()
+            threads = [
+                threading.Thread(target=self._work, args=(engine,), name="ai_card_reader_phone_voice", daemon=True)
+                for engine in engines
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        except Exception:
+            self.error = self.error or "Preparing stopped unexpectedly (see Tools > AI Card Reader > Show error log)."
+            main.note_problem("preparing phone audio")
         finally:
+            main.pipeline.stop_extra_voices()  # frees about 2 GB of memory
             self.finished = True
-            mw.taskman.run_on_main(lambda: job_finished(self))
+            try:
+                mw.taskman.run_on_main(main.safely(lambda: job_finished(self)))
+            except Exception:
+                pass  # Anki is closing
+
+    def _take(self) -> tuple[int, Lines] | None:
+        with self._lock:
+            if self.cancelled or self.error or self._next >= len(self.items):
+                return None
+            item = self.items[self._next]
+            self._next += 1
+            return item
+
+    def _work(self, engine: Any) -> None:
+        try:
+            while True:
+                item = self._take()
+                if item is None:
+                    return
+                self._card(engine, *item)
+        except Exception:
+            self.error = self.error or "Preparing stopped unexpectedly (see Tools > AI Card Reader > Show error log)."
+            main.note_problem("preparing phone audio")
+
+    def _card(self, engine: Any, card_id: int, lines: Lines) -> None:
+        made = 0
+        began = time.time()
+        try:
+            for side in self.sides:
+                name = phone.file_name(card_id, side)
+                if side == "answer" and lines.one_by_one:
+                    # its answers are revealed by tapping; a file would say them all at once
+                    if os.path.exists(os.path.join(self.media_dir, name)):
+                        self.stale.append(name)
+                    continue
+                reading = main.pipeline.read(self.s, lines, side, engine)
+                if reading and phones.export(reading, self.media_dir, name, self.speed):
+                    made += 1
+                    file_made()
+            failed = False
+        except LocalError as e:
+            self.error = self.error or str(e)
+            failed = False
+        except Exception as e:  # one unreadable card shouldn't stop the rest
+            failed = True
+            last = repr(e)
+        with self._lock:
+            self.done += 1
+            self.made += made
+            if made:
+                if not self.work_done:
+                    self.work_began = began
+                self.work_done += 1
+            if failed:
+                self.skipped += 1
+                self._failures += 1
+                if self._failures >= 10:
+                    self.error = self.error or f"Ten cards in a row failed. The last error: {last}"
+            else:
+                self._failures = 0
+            first_file = made and self.made == made
+            urgent_ready = self.urgent and not self.told_urgent and self.done >= self.urgent and self.done < len(self.items)
+            if urgent_ready:
+                self.told_urgent = True
+        if first_file and self.quiet:
+            mw.taskman.run_on_main(main.safely(lambda: tooltip(
+                "Preparing audio for your iPhone and iPad in the background. "
+                "Progress is in the top bar and in Tools > AI Card Reader > iPhone and iPad.", period=6000)))
+        if urgent_ready and self.made:
+            mw.taskman.run_on_main(main.safely(lambda: tooltip(
+                "Audio for today's cards is ready. You can sync now; the rest keeps going in the background.",
+                period=8000)))
+        if self.done % 5 == 0:
+            mw.taskman.run_on_main(main.safely(update_toolbar))
 
 
 job: Job | None = None
@@ -309,10 +385,10 @@ def collect(col: Collection, card_ids: list[int], c: dict[str, Any]) -> list[tup
     return items
 
 
-def start_job(items: list[tuple[int, Lines]], quiet: bool) -> None:
+def start_job(items: list[tuple[int, Lines]], quiet: bool, urgent: int = 0) -> None:
     global job
     c = main.config()
-    job = Job(items, main.settings(c), sides_wanted(c), mw.col.media.dir(), main.reading_speed(), quiet)
+    job = Job(items, main.settings(c), sides_wanted(c), mw.col.media.dir(), main.reading_speed(), quiet, urgent)
     job.start()
     refresh()
 
@@ -323,13 +399,25 @@ def find(deck: str | None, days: int | None, new_cards: int) -> list[int]:
     where = "-is:suspended"
     if deck:
         where += ' "deck:' + deck.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    if days is None:
-        return list(mw.col.find_cards(where))
-    due = f"prop:due<={days}" if days > 0 else "is:due"
-    ids = list(mw.col.find_cards(f"{where} (is:due OR {due}) -is:new"))
-    if new_cards > 0:
-        ids += list(mw.col.find_cards(f"{where} is:new", order="c.due asc"))[:new_cards]
-    return ids
+    return find_in_order(deck, days, new_cards)[0]
+
+
+def find_in_order(deck: str | None, days: int | None, new_cards: int) -> tuple[list[int], int]:
+    """The same cards, soonest first: what is due today, then the following days in order, then
+    new cards. Also returns how many of them are due today."""
+    where = "-is:suspended"
+    if deck:
+        where += ' "deck:' + deck.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    today = list(mw.col.find_cards(f"{where} is:due"))
+    seen = set(today)
+    rest: list[int] = []
+    if days != 0:
+        later = "-is:new" if days is None else f"prop:due<={days} -is:new"
+        rest = [i for i in mw.col.find_cards(f"{where} {later}", order="c.due asc") if i not in seen]
+    new = list(mw.col.find_cards(f"{where} is:new", order="c.due asc"))
+    if days is not None:
+        new = new[:max(0, new_cards)]
+    return today + rest + new, len(today)
 
 
 def auto_prepare(force: bool = False) -> None:
@@ -345,13 +433,21 @@ def auto_prepare(force: bool = False) -> None:
         return
     last_auto = time.time()
     try:
-        ids = find(None, days, int(c.get("phone_auto_new", 100)))
+        ids, urgent = find_in_order(None, days, int(c.get("phone_auto_new", 100)))
     except Exception as e:
         print("AI Card Reader: couldn't look up the cards due soon:", repr(e))
         return
     if not ids:
         return
-    QueryOp(parent=mw, op=lambda col: collect(col, ids, c), success=lambda items: None if running() else start_job(items, quiet=True)).run_in_background()
+    first = set(ids[:urgent])
+
+    def begin(items: list[tuple[int, Lines]]) -> None:
+        if not running() and is_on():
+            start_job(items, quiet=True, urgent=sum(1 for card_id, _ in items if card_id in first))
+
+    QueryOp(parent=mw, op=lambda col: collect(col, ids, c), success=main.safely(begin)).failure(
+        lambda e: print("AI Card Reader: couldn't read the cards due soon:", repr(e))
+    ).run_in_background()
 
 
 def export_as_heard(card_id: int, side: str, reading: str) -> None:
@@ -431,7 +527,8 @@ def prepare_dialog() -> None:
         return
 
     try:
-        ids = find(decks.currentData(), None if everything.isChecked() else days.value(), new_cards.value())
+        ids, urgent = find_in_order(decks.currentData(), None if everything.isChecked() else days.value(), new_cards.value())
+        first = set(ids[:urgent])
     except Exception as e:
         showInfo(f"Couldn't look up the cards: {e!r}")
         return
@@ -453,17 +550,17 @@ def prepare_dialog() -> None:
         ):
             return
         stop_job()
-        wait_then_start(items)
+        wait_then_start(items, sum(1 for card_id, _ in items if card_id in first))
 
-    QueryOp(parent=mw, op=lambda col: collect(col, ids, c), success=collected).with_progress("Reading the cards…").run_in_background()
+    QueryOp(parent=mw, op=lambda col: collect(col, ids, c), success=main.safely(collected)).with_progress("Reading the cards…").run_in_background()
 
 
-def wait_then_start(items: list[tuple[int, Lines]]) -> None:
+def wait_then_start(items: list[tuple[int, Lines]], urgent: int = 0) -> None:
     """Starts once a background job that was asked to stop has let go."""
     if running():
-        QTimer.singleShot(300, lambda: wait_then_start(items))
+        QTimer.singleShot(300, main.safely(lambda: wait_then_start(items, urgent)))
         return
-    start_job(items, quiet=False)
+    start_job(items, quiet=False, urgent=urgent)
     show_progress()
 
 
@@ -526,7 +623,7 @@ def state() -> tuple[str, str]:
     if running():
         total = len(job.items)
         return (f"preparing {100 * job.done // max(1, total)}%",
-                f"Making audio: {job.done:,} of {total:,} cards checked")
+                f"Making audio: {job.done:,} of {total:,} cards done")
     if media_syncing:
         return "syncing", "Syncing the audio from this Mac…"
     if waiting:
@@ -536,10 +633,10 @@ def state() -> tuple[str, str]:
 
 
 def time_left() -> str:
-    spent = time.time() - job.started
-    if not running() or job.done < 10 or spent < 20:
+    if not running() or job.work_done < 8:
         return ""
-    seconds = spent / job.done * (len(job.items) - job.done)
+    # only cards that needed new audio count, and the rest are assumed to need it too: an upper bound
+    seconds = (time.time() - job.work_began) / job.work_done * (len(job.items) - job.done)
     if seconds < 90:
         return "about a minute left"
     return f"about {seconds / 60:.0f} minutes left" if seconds < 5400 else f"about {seconds / 3600:.1f} hours left"
@@ -578,12 +675,12 @@ class Progress(QDialog):
         close = QPushButton("Close")
         for button, run in ((self.sync_button, sync_now), (self.stop_button, stop_job), (more, prepare_dialog), (close, self.close)):
             button.setAutoDefault(False)
-            qconnect(button.clicked, lambda _checked=False, run=run: run())
+            qconnect(button.clicked, main.safely(lambda _checked=False, run=run: run()))
             row.addWidget(button)
         layout.addLayout(row)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
-        qconnect(self.timer.timeout, self.update_view)
+        qconnect(self.timer.timeout, main.safely(self.update_view))
         self.was_running = False
         self.resize(520, self.sizeHint().height())
 
@@ -605,8 +702,13 @@ class Progress(QDialog):
         if busy:
             self.bar.setMaximum(max(1, len(job.items)))
             self.bar.setValue(job.done)
-            self.detail.setText(", ".join(x for x in (f"{job.made:,} new files so far", time_left()) if x)
-                                + ". You can keep studying; cards that already have audio are skipped.")
+            today = ""
+            if job.urgent:
+                today = ("today's cards are ready, so you can already sync" if job.done >= job.urgent
+                         else f"today's cards first ({min(job.done, job.urgent):,} of {job.urgent:,})")
+            left = time_left()
+            words = ", ".join(x for x in (today, f"{job.made:,} new files so far", f"at most {left}" if left else "") if x)
+            self.detail.setText(words[:1].upper() + words[1:] + ". You can keep studying while this runs.")
         else:
             self.detail.setText("" if on else "Turn it on in Tools > AI Card Reader > iPhone and iPad.")
         done, now, later = "✓", "➤", "○"
@@ -653,7 +755,7 @@ class Progress(QDialog):
                 "have audio. Cards without readable text, such as image occlusions, never get any."
             )
 
-        QueryOp(parent=self, op=count, success=show).run_in_background()
+        QueryOp(parent=mw, op=count, success=main.safely(show)).failure(lambda e: None).run_in_background()
 
 
 progress_window: Progress | None = None
@@ -691,9 +793,8 @@ def refresh() -> None:
     on = is_on()
     word, sentence = state()
     phone_menu.setTitle(f"iPhone and iPad ({word})")
-    if on and not running() and mw.col:
-        cards = len(phone.files_in(mw.col.media.dir())) // max(1, len(sides_wanted(main.config())))
-        sentence += f" About {cards:,} cards have audio."
+    if on and not running():
+        sentence += f" {phones.cards():,} cards have audio."
     status_action.setText(sentence)
     switch_action.setText("Turn off…" if on else "Read cards on iPhone and iPad too…")
     prepare_action.setEnabled(on)
@@ -701,6 +802,7 @@ def refresh() -> None:
     stop_action.setVisible(running())
     if progress_window is not None and progress_window.isVisible():
         progress_window.update_view()
+    update_toolbar()
 
 
 def on_profile_open() -> None:
@@ -709,14 +811,60 @@ def on_profile_open() -> None:
     except Exception as e:
         print("AI Card Reader: couldn't check the card templates:", repr(e))
     refresh()
-    QTimer.singleShot(20000, auto_prepare)
+    QTimer.singleShot(20000, main.safely(auto_prepare))
 
 
-qconnect(phone_menu.aboutToShow, refresh)
-qconnect(main.menu.aboutToShow, refresh)
+def after_sync() -> None:
+    """A sync can bring card templates from another device or from AnkiHub without our line."""
+    try:
+        check_lines()
+    except Exception as e:
+        print("AI Card Reader: couldn't check the card templates:", repr(e))
+    auto_prepare()
+
+
+# In Anki's top bar, next to Sync: where things stand, without opening a menu
+########################################################################
+
+TOOLBAR_ID = "acr_phone"
+
+
+def toolbar_label() -> str:
+    word, _ = state()
+    return {"up to date": "Phone audio ✓", "ready to sync": "Phone audio: sync now", "syncing": "Phone audio: syncing"}.get(
+        word, "Phone audio: " + word.replace("preparing ", ""))
+
+
+def add_toolbar_link(links: list[str], toolbar: Any) -> None:
+    if is_on():
+        links.append(toolbar.create_link(
+            TOOLBAR_ID, toolbar_label(), main.safely(show_progress),
+            tip="Audio for your iPhone and iPad (AI Card Reader). Click for details.", id=TOOLBAR_ID))
+
+
+def update_toolbar() -> None:
+    """Changes the words of our link in place, so the bar doesn't flicker."""
+    try:
+        if is_on():
+            mw.toolbar.web.eval(
+                f"(function(){{var a=document.getElementById({json.dumps(TOOLBAR_ID)}); if(a) a.textContent={json.dumps(toolbar_label())};}})()")
+    except Exception:
+        pass
+
+
+def redraw_toolbar() -> None:
+    try:
+        mw.toolbar.redraw()
+    except Exception:
+        pass
+
+
+qconnect(phone_menu.aboutToShow, main.safely(refresh))
+qconnect(main.menu.aboutToShow, main.safely(refresh))
 main.on_reading.append(export_as_heard)
-gui_hooks.profile_did_open.append(on_profile_open)
-gui_hooks.sync_did_finish.append(lambda: QTimer.singleShot(5000, auto_prepare))
-gui_hooks.profile_will_close.append(stop_job)
-gui_hooks.profile_will_close.append(lambda: set_waiting(waiting))
-gui_hooks.media_sync_did_start_or_stop.append(on_media_sync)
+gui_hooks.profile_did_open.append(main.safely(on_profile_open))
+gui_hooks.sync_did_finish.append(lambda: QTimer.singleShot(5000, main.safely(after_sync)))
+gui_hooks.profile_will_close.append(main.safely(stop_job))
+gui_hooks.profile_will_close.append(main.safely(lambda: set_waiting(waiting)))
+gui_hooks.media_sync_did_start_or_stop.append(main.safely(on_media_sync))
+gui_hooks.top_toolbar_did_init_links.append(main.safely(add_toolbar_link))

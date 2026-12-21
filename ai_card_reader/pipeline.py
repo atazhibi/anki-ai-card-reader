@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 
 from . import local_tts, text as T
@@ -51,6 +52,9 @@ class Pipeline:
         self._lock = threading.Lock()
         self._busy: dict[str, threading.Lock] = {}
         self.local = local_tts.Engine(os.path.join(folder, "local"))
+        # Bulk work (phone audio) runs on extra voices so reviewing never waits behind it
+        self._extra: list[local_tts.Engine] = []
+        self._reviewing = 0
         # The user's own fixes for the local voice: word -> how to say it (Tools > AI Card Reader)
         self._words_path = os.path.join(folder, "pronunciations.json")
         self._words: dict[str, str] = {}
@@ -103,8 +107,31 @@ class Pipeline:
         h = _hash("local", s.voice_model, s.voice, "", spoken)  # same key as before 1.2, so old audio is reused
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 
-    def audio(self, s: Settings, spoken: str) -> str:
-        """Path to an audio file of the sentence, from the cache or freshly made."""
+    def extra_voices(self) -> list[local_tts.Engine]:
+        """The voices for bulk work, started on first use. stop_extra_voices() frees their memory."""
+        with self._lock:
+            if not self._extra:
+                count, threads = local_tts.background_plan()
+                self._extra = [
+                    local_tts.Engine(self.local.folder, threads, f"worker-bulk{i}") for i in range(count)
+                ]
+            return list(self._extra)
+
+    def stop_extra_voices(self) -> None:
+        with self._lock:
+            engines, self._extra = self._extra, []
+        for engine in engines:
+            engine.stop()
+
+    def wait_for_review(self, longest: float = 20.0) -> None:
+        """Bulk work pauses here while a card being reviewed is waiting for its audio."""
+        end = time.time() + longest
+        while self._reviewing > 0 and time.time() < end:
+            time.sleep(0.05)
+
+    def audio(self, s: Settings, spoken: str, engine: local_tts.Engine | None = None) -> str:
+        """Path to an audio file of the sentence, from the cache or freshly made.
+        `engine` is one of extra_voices() for bulk work; without it this is a review reading."""
         path = self.audio_path(s, spoken)
         with self._one_at_a_time(path):
             for existing in (path, path[:-4] + ".wav"):
@@ -113,7 +140,17 @@ class Pipeline:
                     return existing
             os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp_wav = f"{path}.{threading.get_ident()}.wav"
-            self.local.speak_to(s.voice, spoken, tmp_wav)
+            if engine is not None:
+                self.wait_for_review()
+                engine.speak_to(s.voice, spoken, tmp_wav)
+            else:
+                with self._lock:
+                    self._reviewing += 1
+                try:
+                    self.local.speak_to(s.voice, spoken, tmp_wav)
+                finally:
+                    with self._lock:
+                        self._reviewing -= 1
             return _compress(tmp_wav, path)
 
     # A card side
@@ -141,12 +178,23 @@ class Pipeline:
             return None
         return self.audio(s, spoken)
 
-    def read(self, s: Settings, lines: Lines, side: str) -> str | None:
+    def prepare_reveals(self, s: Settings, lines: Lines) -> int:
+        """Makes the audio for every hidden answer of a one-by-one card ahead of time, in the
+        order they are revealed, so each is heard the moment it is clicked. Returns how many."""
+        made = 0
+        for answer in T.MARKED.findall(self.speakable(s, lines.question)):
+            spoken = T.answer_text(answer, True)
+            if any(ch.isalnum() for ch in spoken):
+                self.audio(s, spoken)
+                made += 1
+        return made
+
+    def read(self, s: Settings, lines: Lines, side: str, engine: local_tts.Engine | None = None) -> str | None:
         """Path to the audio for one side of a card, or None if it has nothing to say."""
         spoken = self.spoken_text(s, lines, side)
         if not any(ch.isalnum() for ch in spoken):
             return None
-        return self.audio(s, spoken)
+        return self.audio(s, spoken, engine)
 
     # Housekeeping
     ####################################################################

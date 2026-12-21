@@ -18,7 +18,9 @@ import hashlib
 import os
 import re
 import shutil
+import contextlib
 import sqlite3
+from typing import Iterator
 import subprocess
 import threading
 
@@ -53,8 +55,17 @@ class Phone:
             # which reading (and speed) each file in the media folder was made from
             db.execute("create table if not exists files (name text primary key, made_from text not null)")
 
-    def _db(self) -> sqlite3.Connection:
-        return sqlite3.connect(self._db_path, timeout=10)
+    @contextlib.contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        """A connection that is saved and CLOSED afterwards. sqlite's own `with` only saves; left
+        open, each call kept a file handle, and after about a thousand Anki itself broke down
+        ("filedescriptor out of range in select()")."""
+        db = sqlite3.connect(self._db_path, timeout=10)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def speed_built_in(self, speed: float) -> float:
         """The speed the files will really have: without ffmpeg they stay at normal speed."""
@@ -102,6 +113,11 @@ class Phone:
             if not source.endswith(".m4a"):
                 raise
             shutil.copyfile(source, target)
+
+    def cards(self) -> int:
+        """How many cards have a question file, by our own records."""
+        with self._lock, self._db() as db:
+            return db.execute("select count(*) from files where name like '%!_q.m4a' escape '!'").fetchone()[0]
 
     def forget(self, names: list[str]) -> None:
         with self._lock, self._db() as db:

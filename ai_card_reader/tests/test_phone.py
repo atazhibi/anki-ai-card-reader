@@ -34,6 +34,27 @@ class TemplateLines(unittest.TestCase):
         self.assertFalse(phone.FILE.match("_acr_notes.m4a"))
 
 
+class OpenFiles(unittest.TestCase):
+    def test_the_records_file_is_closed_after_every_use(self):
+        import shutil, subprocess, tempfile
+        folder = tempfile.mkdtemp()
+        try:
+            media = os.path.join(folder, "media")
+            os.makedirs(media)
+            wav = os.path.join(folder, "a.wav")
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", wav], check=True)
+            phones = phone.Phone(folder)
+            phones.export(wav, media, phone.file_name(1, "question"), 1.0)
+            before = len(os.listdir("/dev/fd"))
+            for i in range(60):
+                phones.export(wav, media, phone.file_name(i % 3, "question"), 1.0)
+                phones.cards()
+            phones.forget([phone.file_name(1, "question")])
+            self.assertLessEqual(len(os.listdir("/dev/fd")), before + 2)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class PlainWording(unittest.TestCase):
     def test_symbols_become_words_and_marks_stay(self):
         text = f"t(9;22) → ↑ activity; treat with {T.OPEN}imatinib{T.CLOSE}. PaO2 < 60 mmHg, 7.5%. CN VII palsy, lasts 3-5 days"

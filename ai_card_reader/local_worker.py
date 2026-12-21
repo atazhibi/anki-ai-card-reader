@@ -20,7 +20,18 @@ def main() -> None:
     import soundfile
     from kokoro_onnx import Kokoro
 
-    kokoro = Kokoro(os.path.join(model_dir, "kokoro-v1.0.onnx"), os.path.join(model_dir, "voices-v1.0.bin"))
+    threads = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    if threads > 0:  # several of these run side by side while phone audio is prepared
+        import onnxruntime
+
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = threads
+        session = onnxruntime.InferenceSession(
+            os.path.join(model_dir, "kokoro-v1.0.onnx"), options, providers=["CPUExecutionProvider"]
+        )
+        kokoro = Kokoro.from_session(session, os.path.join(model_dir, "voices-v1.0.bin"))
+    else:
+        kokoro = Kokoro(os.path.join(model_dir, "kokoro-v1.0.onnx"), os.path.join(model_dir, "voices-v1.0.bin"))
 
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, here)

@@ -18,8 +18,8 @@ using the AnKing Step deck, and it works with any deck.
 - **Cloze-aware.** The question side says "blank" for the hidden answer; the answer side says
   the answer. On AnKing "one by one" cards each answer is read only when you reveal it.
 - **iPhone and iPad.** AnkiMobile can't run add-ons, so the Mac prepares a small audio file
-  per card and Anki's normal sync carries it to your phone. A progress window tells you how far
-  along it is and when to sync.
+  per card and Anki's normal sync carries it to your phone. A "Phone audio" link in Anki's top
+  bar shows how far along it is and when to sync.
 - Speed control (1x to 2.5x), a replay key, a key to hear the Extra field, and audio prepared
   ahead so cards start speaking at once.
 
@@ -59,8 +59,10 @@ During review: `R` replays, `X` reads the Extra field, `5` pauses.
 Choose *Tools > AI Card Reader > iPhone and iPad > Read cards on iPhone and iPad too*. The add-on
 adds one hidden line to the end of your card templates (a backup is saved first, and "Turn off"
 removes it again), switches off the templates' own text-to-speech so cards aren't read twice, and
-starts preparing the cards due in the next few days. When the progress window says
-"Ready to sync", sync the Mac, then sync the phone.
+starts preparing the cards due in the next few days, today's cards first. When "Phone audio" in
+Anki's top bar says "sync now", sync the Mac, then sync the phone.
+
+If something goes wrong, *Tools > AI Card Reader > Show error log* has the details.
 
 ## How it works
 
