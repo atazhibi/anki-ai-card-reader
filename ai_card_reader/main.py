@@ -253,6 +253,8 @@ def prepare_upcoming(showing: Card, c: dict[str, Any]) -> None:
 
 def on_question(card: Card) -> None:
     global revealing
+    if revealing is not None:
+        mw.reviewer.web.eval(STOP_WATCHING)
     revealing = None
     c = config()
     if not c.get("enabled", True):
@@ -294,27 +296,47 @@ def say_answer(card: Card, c: dict[str, Any]) -> None:
 # whether the card does that and then each time an answer comes into view.
 WATCH_REVEALS = """
 (function () {
-  var tries = 0;
-  function start() {
-    var clozes = Array.prototype.slice.call(document.querySelectorAll(".cloze.one-by-one"));
-    if (!clozes.length) {
-      if (++tries < 30) { setTimeout(start, 50); } else { pycmd("acr:reveal:none"); }
+  // Watches the whole card rather than particular elements: Anki swaps the answer side in a
+  // moment after this starts, and the question side marks its blanks "one-by-one" as well.
+  if (window.__acrWatch) { try { window.__acrWatch.disconnect(); } catch (e) {} }
+  clearTimeout(window.__acrTimer);
+  var began = Date.now(), known = null, pending = false;
+  function scan() {
+    var els = Array.prototype.slice.call(document.querySelectorAll(".cloze.one-by-one"));
+    var now = els.map(function (el) { return !!el.querySelector(".cloze-hidden"); });
+    if (known === null || known.length !== now.length) {
+      // the answer side is there once something is hidden
+      if (now.indexOf(true) < 0) { return; }
+      known = now;
+      pycmd("acr:reveal:start:" + els.length + ":" + (Date.now() - began));
       return;
     }
-    var hidden = clozes.map(function (el) { return !!el.querySelector(".cloze-hidden"); });
-    pycmd("acr:reveal:start:" + clozes.length);
-    clozes.forEach(function (el, i) {
-      new MutationObserver(function () {
-        var now = !!el.querySelector(".cloze-hidden");
-        if (hidden[i] && !now) {
-          pycmd("acr:reveal:say:" + i + ":" + encodeURIComponent(el.innerText || ""));
-          if (!document.querySelector(".cloze.one-by-one .cloze-hidden")) { pycmd("acr:reveal:done"); }
-        }
-        hidden[i] = now;
-      }).observe(el, { childList: true });
-    });
+    var said = false;
+    for (var i = 0; i < now.length; i++) {
+      if (known[i] && !now[i]) {
+        said = true;
+        pycmd("acr:reveal:say:" + i + ":" + encodeURIComponent(els[i].innerText || ""));
+      }
+    }
+    known = now;
+    if (said && now.indexOf(true) < 0) { pycmd("acr:reveal:done"); }
   }
-  start();
+  window.__acrWatch = new MutationObserver(function () {
+    if (pending) { return; }
+    pending = true;
+    setTimeout(function () { pending = false; scan(); }, 0);
+  });
+  window.__acrWatch.observe(document.body, { childList: true, subtree: true });
+  scan();
+  // nothing hidden after all this time: the card shows its whole answer, so read it
+  window.__acrTimer = setTimeout(function () { if (known === null) { pycmd("acr:reveal:none"); } }, 4000);
+})();
+"""
+
+STOP_WATCHING = """
+(function () {
+  if (window.__acrWatch) { try { window.__acrWatch.disconnect(); } catch (e) {} window.__acrWatch = null; }
+  clearTimeout(window.__acrTimer);
 })();
 """
 
@@ -332,6 +354,20 @@ class Revealing:
 revealing: Revealing | None = None
 
 
+REVEAL_LOG = os.path.join(FOLDER, "reveals.log")
+
+
+def note_reveal(card_id: int, kind: str, rest: str) -> None:
+    """A short record of what one-by-one cards reported, to look at if the reading misbehaves."""
+    try:
+        if os.path.exists(REVEAL_LOG) and os.path.getsize(REVEAL_LOG) > 100_000:
+            os.remove(REVEAL_LOG)
+        with open(REVEAL_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%m-%d %H:%M:%S')} card {card_id} {kind} {rest[:40]}\n")
+    except OSError:
+        pass
+
+
 def on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tuple[bool, Any]:
     if not message.startswith("acr:reveal:"):
         return handled
@@ -340,10 +376,11 @@ def on_js_message(handled: tuple[bool, Any], message: str, context: Any) -> tupl
         return (True, None)
     c = config()
     kind, _, rest = message[len("acr:reveal:"):].partition(":")
+    note_reveal(card.id, kind, rest)
     if kind == "none":  # an ordinary card after all
         say_answer(card, c)
     elif kind == "start":
-        revealing.count = int(rest or 0)
+        revealing.count = int(rest.partition(":")[0] or 0)
     elif kind == "say":
         number, _, shown = rest.partition(":")
         shown = urllib.parse.unquote(shown)
@@ -407,20 +444,27 @@ def on_leave_review() -> None:
     av_player.stop_and_clear_queue()
 
 
+def is_phone_file(tag: Any) -> bool:
+    """The card's audio file for the phone: our own reading, saved in the card."""
+    return isinstance(tag, SoundOrVideoTag) and os.path.basename(tag.filename).startswith(phone.PREFIX)
+
+
 def is_card_reading(tag: Any) -> bool:
     """A card's own text-to-speech, or its audio file for the phone: both say what we say."""
-    return isinstance(tag, TTSTag) or (
-        isinstance(tag, SoundOrVideoTag) and os.path.basename(tag.filename).startswith(phone.PREFIX)
-    )
+    return isinstance(tag, TTSTag) or is_phone_file(tag)
 
 
 anki_play_tags = av_player.play_tags
 
 
 def play_tags(tags: list) -> None:
-    """While we read the cards, the card's other readings stay quiet so nothing is said twice."""
+    """While we read the cards, the card's other readings stay quiet so nothing is said twice.
+    With reading switched off, the phone's audio files stay quiet too: they are our own voice,
+    and Anki would otherwise play them like any sound on the card."""
     try:
-        if mw.state == "review" and config().get("enabled", True) and can_speak(settings(config())):
+        if not config().get("enabled", True):
+            tags = [tag for tag in tags if not is_phone_file(tag)]
+        elif mw.state == "review" and can_speak(settings(config())):
             tags = [tag for tag in tags if not is_card_reading(tag)]
     except Exception as e:
         print("AI Card Reader: couldn't filter the card's audio:", repr(e))
@@ -440,7 +484,10 @@ def set_enabled(on: bool) -> None:
         current += 1
         av_player.stop_and_clear_queue()
     elif mw.state == "review" and mw.reviewer.card:
-        say(mw.reviewer.card, "question" if mw.reviewer.state == "question" else "answer", replace=True)
+        if mw.reviewer.state == "question":
+            say(mw.reviewer.card, "question", replace=True)
+        else:
+            on_answer(mw.reviewer.card)  # a one-by-one card waits for its reveals here too
     tooltip("Reading cards aloud: " + ("on" if on else "off"))
 
 
