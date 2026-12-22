@@ -42,16 +42,40 @@ ORDINALS = {"one": "first", "two": "second", "three": "third", "five": "fifth", 
             "nine": "ninth", "twelve": "twelfth"}
 
 # Words before which a heteronym is a verb ("may present", "to use") or a noun ("the use")
-VERB_BEFORE = frozenset("to can may might will would should must could not cannot does do did they we you who "
-                        "which typically usually often commonly classically generally initially also".split())
+VERB_BEFORE = frozenset("to can may might will would should must could not cannot can't don't doesn't didn't won't "
+                        "does do did they we you who which typically usually often commonly classically generally "
+                        "initially also rarely eventually ultimately then never always sometimes frequently "
+                        "occasionally normally primarily mainly directly further".split())
 NOUN_BEFORE = frozenset("a an the of in this its their his her no any with by for from on during after "
-                        "before and or drug alcohol tobacco substance".split())
+                        "before drug alcohol tobacco substance".split())
 BE = frozenset("is are be was were been being not".split())
 # For these the dictionary's default is the wrong one for flashcards
-PREFER = {"presents": "VERB", "decreases": "VERB", "affects": "VERB", "progresses": "VERB",
-          "use": "NOUN", "abuse": "NOUN", "discharge": "NOUN", "transplant": "NOUN", "contents": "NOUN",
-          "content": "NOUN", "preload": "NOUN", "diffuse": "ADJ", "obligate": "ADJ"}
-TEARS_OF_THE_EYE = frozenset("production film duct ducts gland glands drop drops fluid".split())
+PREFER = {"use": "NOUN", "abuse": "NOUN", "discharge": "NOUN", "transplant": "NOUN", "contents": "NOUN",
+          "content": "NOUN", "preload": "NOUN", "obligate": "ADJ"}
+# In medical cards these are only ever one of their two words: "consists" is never CON-sists,
+# "the nucleus projects to", "volume overload", "the virus replicates", "reticulate body".
+FIXED = {"presents": "VERB", "increases": "DEFAULT", "decreases": "VERB", "affects": "VERB", "consists": "DEFAULT",
+         "consist": "DEFAULT", "closer": "DEFAULT", "complement": "DEFAULT", "separates": "VERB",
+         "overflow": "NOUN", "objects": "DEFAULT", "object": "DEFAULT", "suspect": "VERB", "overload": "NOUN",
+         "segments": "DEFAULT", "fragments": "DEFAULT", "replicate": "VERB", "replicates": "VERB",
+         "subjects": "DEFAULT", "overuse": "NOUN", "misuse": "NOUN", "inserts": "DEFAULT", "initiate": "VERB",
+         "initiates": "VERB", "transform": "DEFAULT", "implants": "NOUN", "defects": "DEFAULT",
+         "defect": "DEFAULT", "reticulate": "ADJ", "produce": "DEFAULT", "progresses": "VERB",
+         "contracts": "VERB", "associate": "VERB", "associates": "VERB", "degenerate": "VERB",
+         "convert": "DEFAULT", "converts": "DEFAULT"}
+# Words that come before the noun of a pair: "a marked increase", "flat affect", "a cold compress"
+BEFORE_AMOUNT = frozenset("a an the this no any marked slight significant rapid sudden gradual progressive "
+                          "compensatory resulting subsequent net greater smaller large small mild dramatic "
+                          "transient initial relative absolute corresponding".split())
+BEFORE_AFFECT = frozenset("flat flattened blunted restricted constricted labile inappropriate depressed euthymic "
+                          "pseudobulbar negative positive mood bright broad full congruent incongruent shallow "
+                          "euphoric irritable dysphoric sad his her patient's of".split())
+MOVES = frozenset("to into onto from through via across out down back away freely passively readily easily "
+                  "directly primarily mainly neurons fibers axons bilaterally ipsilaterally contralaterally "
+                  "anteriorly posteriorly laterally medially".split())
+ALIVE = frozenset("attenuated vaccine vaccines birth births virus viruses organism organisms bacteria born cells "
+                  "donor donors animal animals poultry oral".split())
+TEARS_OF_THE_EYE = frozenset("production formation secretion film duct ducts gland glands drop drops fluid sweat saliva".split())
 # Word beginnings that keep their sound when put in front of a known word ("hyper" + "calcemia").
 # Longest first, so "hyper" is tried before "hypo" has a chance at "hyperoxia".
 PREFIXES = sorted({
@@ -214,12 +238,17 @@ class G2P:
             return entry["None"] if at_end else entry["DEFAULT"]
         verbish = prev in VERB_BEFORE or (len(prev) > 3 and prev.endswith("s") and prev not in NOUN_BEFORE and not prev.endswith(("ss", "us", "is")))
         nounish = prev in NOUN_BEFORE or nxt == "of"
+        if lw in FIXED:
+            return entry.get(FIXED[lw], entry["DEFAULT"])
         if lw in ("tear", "tears"):
-            eye = nxt in TEARS_OF_THE_EYE or prev == "artificial"
+            eye = nxt in TEARS_OF_THE_EYE or prev in ("artificial", "crocodile", "lacrimal")
             return entry["DEFAULT"] if eye else entry.get("VERB", entry["DEFAULT"])
         if lw == "present":
             verb = prev not in BE and (nxt in ("with", "as") or verbish)
             return entry.get("VERB" if verb else "DEFAULT")
+        role = self._role(lw, prev, nxt, at_end)
+        if role:
+            return entry.get(role, entry["DEFAULT"])
         want = PREFER.get(lw)
         if want == "VERB":
             return entry.get("DEFAULT" if nounish else "VERB", entry["DEFAULT"])
@@ -230,6 +259,46 @@ class G2P:
         if nounish and not verbish and "NOUN" in entry:
             return entry["NOUN"]
         return entry["DEFAULT"]
+
+    @staticmethod
+    def _role(lw: str, prev: str, nxt: str, at_end: bool) -> str | None:
+        """The role of some common words of medical cards, told from the word on either side."""
+        told = prev in VERB_BEFORE
+        if lw == "affect":  # the verb, except as the psychiatric sign: "flat affect"
+            return "DEFAULT" if prev in BEFORE_AFFECT or (at_end and not told) else "VERB"
+        if lw == "increase":
+            return "NOUN" if prev in BEFORE_AMOUNT else "DEFAULT"
+        if lw == "decrease":
+            return "DEFAULT" if prev in BEFORE_AMOUNT else "VERB"
+        if lw == "diffuse":  # "diffuse rash", but "ions diffuse across"
+            return "DEFAULT" if told or nxt in MOVES else "ADJ"
+        if lw == "precipitate":
+            return "DEFAULT" if prev in ("a", "the", "this", "white", "yellow", "insoluble") else "VERB"
+        if lw == "progress":
+            return "VERB" if told or nxt in MOVES or nxt in ("toward", "towards", "rapidly", "slowly", "over", "quickly", "despite") else "DEFAULT"
+        if lw == "live":  # "live vaccine", but "can live without oxygen"
+            return "DEFAULT" if nxt in ALIVE or not told else "VERB"
+        if lw == "uses":
+            noun = prev in NOUN_BEFORE or prev in ("clinical", "therapeutic", "medical", "other", "main", "common", "many", "several") or nxt in ("of", "include", "are", "for")
+            return "NOUN" if noun else "DEFAULT"
+        if lw in ("project", "projects"):
+            return "VERB" if told or nxt in MOVES else "DEFAULT"
+        if lw == "conduct":
+            return "DEFAULT" if nxt in ("disorder", "problems") else "VERB"
+        if lw == "contract":
+            return "DEFAULT" if prev in ("a", "the", "capitated", "written", "verbal", "legal") else "VERB"
+        if lw == "aspirate":
+            return "DEFAULT" if told or nxt in ("the", "a", "fluid", "contents", "food", "foreign", "into", "during", "while") else "NOUN"
+        if lw == "extract":
+            return "DEFAULT" if told else "NOUN"
+        if lw in ("compress", "compresses"):
+            return "NOUN" if prev in ("warm", "cold", "hot", "ice", "or") else "DEFAULT"
+        if lw == "close":  # "close contact", but "the duct fails to close"
+            near = prev in BE or nxt in ("to", "together", "contact", "contacts", "personal", "friend", "friends", "relative", "relatives", "proximity", "monitoring", "observation", "range", "follow-up")
+            return "DEFAULT" if near and not told else "VERB"
+        if lw == "upset":
+            return "NOUN" if prev in ("gi", "stomach", "gastrointestinal", "digestive", "an") else "DEFAULT"
+        return None
 
     def is_known(self, word: str) -> bool:
         if word in self.medical or word.lower() in self.medical or word in self.golds or word in self.silvers:

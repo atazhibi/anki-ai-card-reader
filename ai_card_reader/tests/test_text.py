@@ -138,5 +138,26 @@ class MoreShorthand(unittest.TestCase):
         self.assertEqual(say("IgG Ab to the Ag"), "IgG antibody to the antigen")
 
 
+class CardHabits(unittest.TestCase):
+    def test_a_or_an(self):
+        say = T.plain_speakable
+        self.assertEqual(say("acts as a(n) osmotic laxative"), "acts as an osmotic laxative")
+        self.assertEqual(say("is a(n) benign tumor"), "is a benign tumor")
+        self.assertEqual(say("a(n) unilateral lesion and a(n) uncommon one"), "a unilateral lesion and an uncommon one")
+        self.assertEqual(say("a(n) MRI or a(n) CT"), "an MRI or a CT")
+        self.assertEqual(say("a(n) STEMI, a(n) REM stage, a(n) NSTEMI"), "a STEMI, a REM stage, an NSTEMI")
+        self.assertEqual(say("a(n) 8-year-old; a(n) one-time dose"), "an 8-year-old; a one-time dose")
+        self.assertEqual(say(f"is a(n) {T.OPEN}inhibitor{T.CLOSE}"), f"is a {T.OPEN}inhibitor{T.CLOSE}")
+
+    def test_small_shorthand(self):
+        say = T.plain_speakable
+        self.assertEqual(say("3'→5' exonuclease"), "3 prime to 5 prime exonuclease")
+        self.assertEqual(say("Elderly women (~70 years)"), "Elderly women (about 70 years)")
+        self.assertEqual(say("females (~40 y.o.)"), "females (about 40 year old)")
+        self.assertEqual(say("feeds (q2h)"), "feeds (every 2 hours)")
+        self.assertEqual(say("The bundle of His and the His-Purkinje system. His fever"), "The bundle of Hiss and the Hiss-Purkinje system. His fever")
+        self.assertEqual(say("teeth (aka notched incisors)"), "teeth (also known as notched incisors)")
+
+
 if __name__ == "__main__":
     unittest.main()

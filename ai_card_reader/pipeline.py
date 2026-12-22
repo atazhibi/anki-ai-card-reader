@@ -57,8 +57,28 @@ _RESOUNDED = re.compile(
 _RESOUNDED3 = re.compile(
     r"\b(?:"
     r"acetylcholine|aerogenes|alanine|amitriptyline|angiosarcoma|angiosarcomas|anisakis|ankihub|anking|apob|apoe|asteroides|auris|bacteroides|barr[eé]|benedikt|benzoate|brasiliensis|bronchophony|bruch|brugia|calbindin|calv[eé]|chagas|chlorpromazine|churg|chvostek|circulares|colles|cordis|crcl|dehydrocholesterol|dehydroepiandrosterone|digeorge|dnase|dupuytren|enac|enacs|enterica|equi|etoh|fasciola|fasl|flexner|flexneri|fumigatus|fungoides|galeazzi|gattii|genitalium|gingko|gln|gonadotropin|gonadotropins|guillain|hct|hepb|hering|homan|hominis|horsfall|hymenolepis|hyoscyamine|isoleucine|israelii|kansasii|katg|kernig|ketamine|killian|kreb|l[oö]fgren|leucine|lisfranc|loa|loeffler|lown|m[oö]bius|m[uü]nchausen|malayi|maltophilia|mantoux|metoprolol|microti|monoamine|monocytogenes|monteggia|mutl|muts|nacl|pancoast|papanicolaou|pappenheimer|pentobarbital|perthes|pestis|pneumocystis|poiseuille|pseudoephedrine|reiter|rendu|rnase|sanger|scapularis|schick|sketchymicro|somatomedin|somatostatin|sonnei|stenotrophomonas|streptomyces|streptomycin|strongyloides|tamm|thyroxine|torchhes|trousseau|typhimurium|uhthoff|waldeyer|widal|willis|wintersteiner|wolffian|zidovudine"
+    r"|"
+    r"adenylyl|allylamine|bartonella|burnetii|cutibacterium|eaton|glitazone|immitis|labetalol|latum|levetiracetam|paratyphi|pioglitazone|rosiglitazone|tetani|thiazolidinedione|typhi"
     r")(?:'s|s)?\b",
     re.IGNORECASE,
+)
+
+
+# Words whose stress or ending depends on their role ("affect", "consists", "project"), chosen
+# better since ("r4").
+_RESOUNDED4 = re.compile(
+    r"\b(?:"
+    r"affect|aspirate|associate|associates|close|closer|complement|compress|compresses|conduct|consist|consists|contract|contracts|decrease|decreases|defects|degenerate|degenerates|diffuse|diffuses|extract|fragments|implants|increase|increases|initiate|initiates|inserts|live|misuse|object|objects|overflow|overload|overuse|permit|precipitate|presents|produce|progress|progresses|project|projects|recalls|regresses|replicate|replicates|reticulate|segments|separates|subjects|suspect|tear|tears|transform|upset|use|uses"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+# Abbreviations now said as words or in full ("r5"): LEMS, SIBO, VEGF, Arg, Uosm, ...
+_RESOUNDED5 = re.compile(
+    r"\b(?:LEMS|NAAT|SIBO|MESNA|CREB|GALT|IPEX|ADEM|ICAM|VCAM|NCAMs?|HDAC|PABA|AIRE|WAGR|DAPT|SIRS|GABAA|GABAB|"
+    r"ATRA|AICA|MUDPILES|PACMAN|SHREK|VITAMINS|FOXP|COEIN|VEGF|apoB|apoE|erbB|microRNAs?|ExudaTes|deWinter|"
+    r"Arg|Phe|Lys|Asp|Asn|Cys|Ile|Leu|Thr|Trp|Tyr|Glu|Gly|Ser|Ala|Val|Ku|[UPS]osm|Wellens?|Lugol|d'orange)\b"
 )
 
 
@@ -133,6 +153,10 @@ class Pipeline:
             made += "+r2"
         if _RESOUNDED3.search(spoken):
             made += "+r3"
+        if _RESOUNDED4.search(spoken):
+            made += "+r4"
+        if _RESOUNDED5.search(spoken):
+            made += "+r5"
         h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 

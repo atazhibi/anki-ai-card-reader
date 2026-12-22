@@ -96,5 +96,34 @@ class Names(unittest.TestCase):
         self.assertEqual(g.phonemes("Cas9"), "kˈæs " + g.phonemes("nine"))
 
 
+class Roles(unittest.TestCase):
+    """Words that sound different as a verb and as a noun or adjective."""
+
+    def says(self, sentence, word, sound):
+        words = sentence.split()
+        self.assertEqual(g.phonemes(sentence).split()[words.index(word)].strip(".,?"), sound, sentence)
+
+    def test_verbs(self):
+        self.says("The pituitary gland consists of two lobes", "consists", "kənsˈɪsts")
+        self.says("How does dengue fever affect bleeding time", "affect", "əfˈɛkt")
+        self.says("Purkinje cells project to the deep nuclei", "project", "pɹəʤˈɛkt")
+        self.says("The septum separates the atria", "separates", "sˈɛpəɹˌAts")
+        self.says("Poliovirus replicates in the gut", "replicates", "ɹˈɛpləkˌAts")
+        self.says("It rash and presents with fever", "presents", "pɹizˈɛnts")
+        self.says("Condylomata rarely progress to carcinoma", "progress", "pɹəɡɹˈɛs")
+        self.says("When does the neural tube close", "close", "klˈOz")
+        self.says("Lipids diffuse across the membrane", "diffuse", "dəfjˈuz")
+
+    def test_nouns_and_adjectives(self):
+        self.says("Flat affect and apathy", "affect", "ˈæfˌɛkt")
+        self.says("This causes an increase in preload", "increase", "ˈɪnkɹˌis")
+        self.says("Signs of volume overload", "overload", "ˈOvəɹlˌOd")
+        self.says("Exam shows diffuse muscle tenderness", "diffuse", "dəfjˈus")
+        self.says("Does IgM fix complement proteins", "complement", "kˈɑmpləmənt")
+        self.says("Do live attenuated vaccines work", "live", "lˈIv")
+        self.says("A stimulator of tears, sweat and saliva", "tears,", "tˈɪɹz")
+        self.says("Unvaccinated close contacts", "close", "klˈOs")
+
+
 if __name__ == "__main__":
     unittest.main()

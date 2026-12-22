@@ -523,12 +523,41 @@ def apply_speed(speed: float) -> None:
         print("AI Card Reader: couldn't set the speed:", repr(e))
 
 
+# A reading starts and ends right at its first and last sound. Anki's player opens the sound
+# output when a file starts and closes it the moment the file ends, and wireless headphones
+# are still waking up at the start and still holding the last fraction of a second at the
+# end, so the first syllable or the end of the last word went missing. A little silence on
+# both sides (seconds, as heard) keeps every word clear of the edges.
+QUIET_BEFORE = 0.15
+QUIET_AFTER = 0.6
+quiet_added = False
+
+
+def apply_quiet(on: bool, speed: float) -> None:
+    global quiet_added
+    if not on and not quiet_added:
+        return
+    # the player speeds the silence up along with the speech, so it is made that much longer
+    wanted = (
+        f"lavfi=[adelay={int(QUIET_BEFORE * speed * 1000)}:all=1,apad=pad_dur={QUIET_AFTER * speed:.2f}]" if on else ""
+    )
+    try:
+        for player in av_player.players:
+            if hasattr(player, "set_property"):  # Anki's mpv player
+                player.set_property("af", wanted)
+                quiet_added = on
+    except Exception as e:
+        print("AI Card Reader: couldn't pad the reading:", repr(e))
+
+
 def set_speed(tag: Any) -> None:
-    """Plays the readings at the chosen speed and everything else at normal speed."""
+    """Plays the readings at the chosen speed, with a little silence around them, and
+    everything else as Anki always plays it."""
     global playing_ours
     playing_ours = isinstance(tag, SoundOrVideoTag) and tag.filename.startswith(pipeline.audio_dir)
     if playing_ours or speed_changed:
         apply_speed(reading_speed() if playing_ours else 1.0)
+    apply_quiet(playing_ours, reading_speed())
 
 
 ########################################################################

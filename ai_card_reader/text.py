@@ -289,7 +289,23 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\\([A-Za-z]+)"), r"\1 "),
     (re.compile(r"[{}]"), " "),
     # card-writing habits: "a(n)", "arch(es)", "3' end", "Na+ / H2O", "improve / normalize"
+    # "a(n) inhibitor" is "an inhibitor"; before a hidden answer it stays "a" ("a blank")
+    (re.compile(
+        r"\b([Aa])\(n\)(?=\s+(?:[aeiAEI]|[oO](?!ne\b|nce\b)|[uU](?:n(?!i)|[lpmdg]|r[gtnc]|tt)|hour|honest|heir"
+        r"|8|11\b|18\b|(?!(?:REM|MEK|STEMI|RAS|SARS|SIRS|MALT|MEN|HELLP|HIDA|FAST|FISH|LASIK|SERM|LEEP|NICU|RAST|SCID|SIDS|MERS|ROS|HIV-?\d)\b)"
+        r"[AEFHILMNORSX](?=[A-Z0-9]|-[A-Za-z0-9])))"
+    ), r"\1n"),
     (re.compile(r"\b([Aa])\(n\)"), r"\1"),
+    (re.compile(r"(?<![A-Za-z0-9])([35])'\s*(?:→|->|-|to)\s*([35])'"), r"\1 prime to \2 prime"),
+    (re.compile(r"~\s*(?=\d)"), "about "),
+    (re.compile(r"\by\.o\.(?=\s*[)A-Z]|\s*$)"), "year old"),
+    (re.compile(r"\by\.o\.?"), "year old"),
+    (re.compile(r"\bq(\d+)h\b"), r"every \1 hours"),
+    (re.compile(r"\bq(annually|daily|weekly|monthly)\b"), r"\1"),
+    # the bundle of His is named after Wilhelm His: "hiss"
+    (re.compile(r"\b(bundle of |bundle of the )His\b"), r"\1Hiss"),
+    (re.compile(r"\bHis(?=[- ]Purkinje| bundle)"), "Hiss"),
+    (re.compile(r"\b(?:aka|a\.k\.a\.?)(?=\s)"), "also known as"),
     (re.compile(r"(?<=[a-z])\((e?s)\)"), r"\1"),
     (re.compile(r"(?<![A-Za-z0-9])([35])'(?=[\s\-),.;:]|$)"), r"\1 prime"),
     (re.compile(r"(?<![cm]m )(?<![cm]m)\bH2O\b"), "water"),
