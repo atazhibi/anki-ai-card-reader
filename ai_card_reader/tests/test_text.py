@@ -77,5 +77,66 @@ class Marks(unittest.TestCase):
         self.assertEqual(cut.count(O), cut.count(C))
 
 
+class WholeWords(unittest.TestCase):
+    def say(self, note, n=1):
+        marked = T.html_to_text(T.mark_cloze(note, n))
+        return (T.question_text(T.plain_speakable(marked)), T.answer_text(T.plain_speakable(T.whole_words(marked)), False))
+
+    def test_part_of_a_word_is_answered_with_the_whole_word(self):
+        note = ("In early diabetic nephropathy, damage results in {{c1::microalbumin}}uria, partly due to "
+                "degradation of heparan sulfate by {{c2::heparanase::enzyme}}")
+        question, answer = self.say(note)
+        self.assertEqual(answer, "microalbuminuria")
+        self.assertIn("blank uria", question)
+        self.assertEqual(self.say(note, 2)[1], "heparanase")
+
+    def test_start_middle_and_both_ends(self):
+        self.assertEqual(self.say("an hyper{{c1::kal}}emia state")[1], "hyperkalemia")
+        self.assertEqual(self.say("it {{c1::increase}}s output")[1], "increases")
+        self.assertEqual(self.say("pre{{c1::load}} falls")[1], "preload")
+
+    def test_whole_words_and_neighbours_are_left_alone(self):
+        self.assertEqual(self.say("caused by {{c1::renal failure}}, mostly")[1], "renal failure")
+        self.assertEqual(self.say("{{c1::A}} {{c1::B}}"), self.say("{{c1::A}} {{c1::B}}"))
+        self.assertEqual(T.whole_words("x ⟦a⟧ y ⟦b⟧."), "x ⟦a⟧ y ⟦b⟧.")
+        self.assertEqual(T.whole_words("⟦a⟧⟦b⟧").count(T.OPEN), 2)
+        self.assertEqual(T.whole_words("⟦Na⟧+ and ⟦X⟧-linked"), "⟦Na⟧+ and ⟦X⟧-linked")
+
+
+class Shorthand(unittest.TestCase):
+    def test_cranial_nerves(self):
+        say = T.plain_speakable
+        self.assertEqual(say("CN III (oculomotor)"), "cranial nerve three (oculomotor)")
+        self.assertEqual(say("CNs IX and X"), "cranial nerves nine and ten")
+        self.assertEqual(say("⟦CN VII⟧ palsy"), "⟦cranial nerve seven⟧ palsy")
+        self.assertIn("CN negative", say("cyanide (CN-)"))
+
+    def test_degrees_that_mean_rank(self):
+        say = T.plain_speakable
+        self.assertEqual(say("2° to contact lens use"), "secondary to contact lens use")
+        self.assertEqual(say("1° hyperparathyroidism"), "primary hyperparathyroidism")
+        self.assertEqual(say("3° AV block"), "third-degree AV block")
+        self.assertEqual(say("39 °C"), "39 degrees Celsius")
+        self.assertEqual(say("a 45° angle"), "a 45 degrees angle")
+
+    def test_chart_shorthand(self):
+        say = T.plain_speakable
+        self.assertEqual(say("3 days s/p transplant in a 5 y/o with N/V"),
+                         "3 days status post transplant in a 5 year old with nausea and vomiting")
+        self.assertEqual(say("sentinel LN Bx; IgA Abs"), "sentinel lymph node biopsy; IgA antibodies")
+
+
+class MoreShorthand(unittest.TestCase):
+    def test_numbers_and_names(self):
+        say = T.plain_speakable
+        self.assertEqual(say("patients in their 20s and 30s"), "patients in their twenties and thirties")
+        self.assertEqual(say("2/3rds of cases"), "two thirds of cases")
+        self.assertEqual(say("2x normal"), "2 times normal")
+        self.assertEqual(say("cytochrome P-450"), "cytochrome P450")
+        self.assertEqual(say("NF-κB"), "NF-kappa B")
+        self.assertEqual(say("1,25-(OH)2 vitamin D"), "1 25 dihydroxy vitamin D")
+        self.assertEqual(say("IgG Ab to the Ag"), "IgG antibody to the antigen")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -131,6 +131,18 @@ def number_words(token: str) -> list[str]:
     return words
 
 
+def name_number_words(token: str) -> list[str]:
+    """A number that is part of a name, written straight after letters: CD117 is "one seventeen",
+    P450 "four fifty", FK506 "five oh six", V600E "six hundred", G20210A digit by digit."""
+    if len(token) == 3 and token[0] != "0":
+        rest = int(token[1:])
+        tail = ["hundred"] if rest == 0 else (["oh", ONES[rest]] if rest < 10 else _integer(rest))
+        return [ONES[int(token[0])]] + tail
+    if len(token) >= 4:
+        return [ONES[int(d)] for d in token]
+    return number_words(token)
+
+
 def _integer(n: int) -> list[str]:
     if n < 20:
         return [ONES[n]]
@@ -328,7 +340,7 @@ class G2P:
             return self.medical[word]
         if word in self.spoken_acronyms:
             return self.word(word.lower(), ctx) or self._guess(word.lower())
-        plural = re.fullmatch(r"([A-Z]{2,})s", word)
+        plural = re.fullmatch(r"([a-z]{0,2}[A-Z]{2,})s", word)
         if plural:
             return self._s(self._shorthand(plural.group(1), ctx))
         if word in self.letter_acronyms:
@@ -359,8 +371,12 @@ class G2P:
         exact = self.medical.get(word)
         if exact:
             return exact
+        # a name with 's is the name plus the ending: "DiGeorge's", "Crohn's", "McArdle's"
+        if lower.endswith("'s") and len(word) > 4 and not self.is_known(word) and not self.is_known(lower):
+            return self._s(self.sound(word[:-2], glued, ctx, future_vowel)) or ""
         # the little words whose sound depends on what follows
-        if word == "a" or (word == "A" and not prev and nxt and nxt.islower()):
+        # (but the "a" of C3a or factor Xa is the letter, not the little word)
+        if not glued and (word == "a" or (word == "A" and not prev and nxt and nxt.islower())):
             return "ɐ"
         if lower == "an" and word != "AN":
             return "ɐn"
@@ -414,7 +430,8 @@ class G2P:
                     out[i] = " "
                 continue
             if kind == "number":
-                ps = " ".join(self.word(w) or "" for w in number_words(token))
+                named = i > 0 and kinds[i - 1] == "word" and token.isdigit()
+                ps = " ".join(self.word(w) or "" for w in (name_number_words(token) if named else number_words(token)))
             else:
                 nxt_i = next((j for j in range(i + 1, len(tokens)) if kinds[j] != "space"), None)
                 prev_i = next((j for j in range(i - 1, -1, -1) if kinds[j] != "space"), None)
@@ -423,6 +440,14 @@ class G2P:
                 starts = prev_i is None or (kinds[prev_i] == "other" and tokens[prev_i] in ENDS_PHRASE)
                 prev = "" if starts else before[i]
                 glued = (i > 0 and kinds[i - 1] == "number") or (i + 1 < len(tokens) and kinds[i + 1] == "number")
+                if len(token) == 1 and not glued:
+                    # a lone letter joined to a name is that letter: the "a" of "A-a gradient", "Lp(a)"
+                    before_, after_ = tokens[i - 1] if i else " ", tokens[i + 1] if i + 1 < len(tokens) else " "
+                    glued = (
+                        (before_ == "-" and i >= 2 and kinds[i - 2] in ("word", "number"))
+                        or (after_ == "-" and i + 2 < len(tokens) and kinds[i + 2] == "word" and len(tokens[i + 2]) == 1)
+                        or (before_ == "(" and after_ == ")" and i >= 2 and kinds[i - 2] in ("word", "number"))
+                    )
                 ps = self.sound(token, glued, (prev, after[i], at_end), future_vowel)
             # words and numbers written together ("CD4", "B12") are still separate sounds
             if i + 1 < len(tokens) and kinds[i + 1] in ("word", "number"):

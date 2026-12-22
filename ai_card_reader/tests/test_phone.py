@@ -60,7 +60,7 @@ class PlainWording(unittest.TestCase):
         text = f"t(9;22) → ↑ activity; treat with {T.OPEN}imatinib{T.CLOSE}. PaO2 < 60 mmHg, 7.5%. CN VII palsy, lasts 3-5 days"
         out = T.plain_speakable(text)
         for said in ("translocation 9 22", "leads to", "increased", "less than 60 millimeters of mercury",
-                     "7.5 percent", "CN seven", "3 to 5 days"):
+                     "7.5 percent", "cranial nerve seven", "3 to 5 days"):
             self.assertIn(said, out)
         self.assertTrue(T.marks_match(text, out))
 

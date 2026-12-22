@@ -157,6 +157,17 @@ def question_text(marked: str, blank_word: str = "blank") -> str:
     return _tidy(text)
 
 
+_LETTER = r"[^\W_]"  # a letter or digit
+
+
+def whole_words(marked: str) -> str:
+    """Widens each hidden answer to the whole word when only part of a word is hidden:
+    "⟦microalbumin⟧uria" becomes "⟦microalbuminuria⟧", so the answer side says the real word.
+    For the answer side only; the question still says "blank" for just the hidden part."""
+    marked = re.sub(rf"({_LETTER}+){re.escape(OPEN)}(?={_LETTER})", rf"{OPEN}\1", marked)
+    return re.sub(rf"(?<={_LETTER}){re.escape(CLOSE)}({_LETTER}+)", rf"\1{CLOSE}", marked)
+
+
 def hidden_answers(marked: str) -> list[str]:
     return [a for a in (_tidy(a) for a in MARKED.findall(marked)) if a]
 
@@ -301,6 +312,23 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\betc\.?"), "et cetera"),
     (re.compile(r"\besp\."), "especially"),
     (re.compile(r"\bvs\.?(?=\s)"), "versus"),
+    (re.compile(r"\bCN(s?)\b(?!\s*-)"), r"cranial nerve\1"),
+    (re.compile(r"\b(P|CYP|p)-450\b"), r"\g<1>450"),
+    (re.compile(r"\b1,25-?\(OH\)2\b-?"), "1 25 dihydroxy "),
+    (re.compile(r"\b25-?\(?OH\)?(?=[\s-]*(?:vitamin|D\d?\b|chole))-?"), "25 hydroxy "),
+    (re.compile(r"\b([2-9])0s\b"), lambda m: _DECADES[m.group(1)]),
+    (re.compile(r"\b([12])/3(?:rds?)?(?=\s+of\b)|\b([12])/3rds?\b"), lambda m: "one third" if (m.group(1) or m.group(2)) == "1" else "two thirds"),
+    (re.compile(r"\b(\d+(?:\.\d+)?)x\b(?=\s+[a-z])"), r"\1 times"),
+    (re.compile(r"\bm[Oo]sm(?:ol)?(?:es)?\b"), "milliosmoles"),
+    (re.compile(r"\bAb\b(?!-)"), "antibody"),
+    (re.compile(r"\bAg\b(?!-)"), "antigen"),
+    (re.compile(r"\bPo2\b"), "PO2"),
+    (re.compile(r"\bs/p\b"), "status post"),
+    (re.compile(r"\by/o\b"), "year old"),
+    (re.compile(r"\bN/V\b"), "nausea and vomiting"),
+    (re.compile(r"\bBx\b"), "biopsy"),
+    (re.compile(r"\bAbs\b"), "antibodies"),
+    (re.compile(r"\bLN(s?)\b"), r"lymph node\1"),
     (re.compile(r"\bw/o\b"), "without"),
     (re.compile(r"\bw/(?=\s|\w)"), "with "),
     (re.compile(r"\bU/S\b"), "ultrasound"),
@@ -370,9 +398,22 @@ def _romans(text: str) -> str:
     return text
 
 
+_DECADES = {"2": "twenties", "3": "thirties", "4": "forties", "5": "fifties", "6": "sixties",
+            "7": "seventies", "8": "eighties", "9": "nineties"}
+
+# "2° AV block" is second-degree; "2° to", "1° hyperparathyroidism" are secondary, primary
+_ORDINAL = {"1": "first", "2": "second", "3": "third"}
+_RANK = {"1": "primary", "2": "secondary", "3": "tertiary"}
+_DEGREE_OF = re.compile(rf"(?<![\d.])([123])[°º](?={_M}?\s*{_M}?(?:AV\b|heart block|block\b|burns?\b|degree\b))")
+_DEGREE = re.compile(rf"(?<![\d.])([123])[°º](?={_M}?\s+{_M}?(?!of\b|angle|[CF]\b)[A-Za-z])")
+
+
 def plain_speakable(text: str) -> str:
     """Says symbols, units and shorthand in words.
     Hidden-answer marks are left exactly where they are."""
+    if "°" in text or "º" in text:
+        text = _DEGREE_OF.sub(lambda m: _ORDINAL[m.group(1)] + "-degree", text)
+        text = _DEGREE.sub(lambda m: _RANK[m.group(1)], text)
     for old, new in _CHARS.items():
         if old in text:
             text = text.replace(old, new)
@@ -385,6 +426,7 @@ def plain_speakable(text: str) -> str:
     text = re.sub(r"↑\s*(?=in\b)", " an increase ", text)  # "characterized by ↑ in blood pressure"
     text = re.sub(r"↓\s*(?=in\b)", " a decrease ", text)
     text = _SYMBOL.sub(lambda m: _WORDS[m.group(0)], text)
+    text = re.sub(r"\b(alpha|beta|gamma|delta|kappa|epsilon|lambda|sigma|omega)(?=[A-Z])", r"\1 ", text)  # NF-κB
     # the voice's dictionary has no accents: Sjögren, Behçet, café
     text = _ACCENTS.sub("", unicodedata.normalize("NFD", text))
     text = re.sub(r"[ \t]+", " ", text).strip()

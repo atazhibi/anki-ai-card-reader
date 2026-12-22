@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -38,6 +39,27 @@ class Lines:
     extra: str = ""
     # The card's hidden answers are revealed one at a time by clicking (AnKing's "One by one")
     one_by_one: bool = False
+
+
+_SHORT = re.compile(r"[^,.;:!?()]{1,60}[.!?]?")  # one short phrase, no pauses inside
+
+
+# Text whose sound was corrected after audio for it may already have been made (the letter in
+# C3a, numbers inside names, chemical symbols, ...): it gets a new name, so it is made again,
+# while everything else is reused. Add a pattern (and raise "r2" above) with each such fix.
+_RESOUNDED = re.compile(
+    r"\d[a]\b|\b[Aa]-[A-Za-z]\b|\([Aa]\)|\bA\d|[A-Za-z]\d{3,}|\b[a-z]{1,2}[A-Z]{2,}s\b|kappa B|"
+    r"\b(?:Ca|Na|Fe|Mg|Cl|Cu|Zn|Hg|Pb|Vd|Kd|Ki|Ka|Td|Gi|Pa|Cas|Ras|RAS|Fas|Wnt|WNT|Abl|ABL|snRNPs?)\b"
+)
+
+
+# Names, organisms and drugs whose pronunciation was corrected later ("r3").
+_RESOUNDED3 = re.compile(
+    r"\b(?:"
+    r"acetylcholine|aerogenes|alanine|amitriptyline|angiosarcoma|angiosarcomas|anisakis|ankihub|anking|apob|apoe|asteroides|auris|bacteroides|barr[eé]|benedikt|benzoate|brasiliensis|bronchophony|bruch|brugia|calbindin|calv[eé]|chagas|chlorpromazine|churg|chvostek|circulares|colles|cordis|crcl|dehydrocholesterol|dehydroepiandrosterone|digeorge|dnase|dupuytren|enac|enacs|enterica|equi|etoh|fasciola|fasl|flexner|flexneri|fumigatus|fungoides|galeazzi|gattii|genitalium|gingko|gln|gonadotropin|gonadotropins|guillain|hct|hepb|hering|homan|hominis|horsfall|hymenolepis|hyoscyamine|isoleucine|israelii|kansasii|katg|kernig|ketamine|killian|kreb|l[oö]fgren|leucine|lisfranc|loa|loeffler|lown|m[oö]bius|m[uü]nchausen|malayi|maltophilia|mantoux|metoprolol|microti|monoamine|monocytogenes|monteggia|mutl|muts|nacl|pancoast|papanicolaou|pappenheimer|pentobarbital|perthes|pestis|pneumocystis|poiseuille|pseudoephedrine|reiter|rendu|rnase|sanger|scapularis|schick|sketchymicro|somatomedin|somatostatin|sonnei|stenotrophomonas|streptomyces|streptomycin|strongyloides|tamm|thyroxine|torchhes|trousseau|typhimurium|uhthoff|waldeyer|widal|willis|wintersteiner|wolffian|zidovudine"
+    r")(?:'s|s)?\b",
+    re.IGNORECASE,
+)
 
 
 def _hash(*parts: str) -> str:
@@ -104,7 +126,14 @@ class Pipeline:
 
     def audio_path(self, s: Settings, spoken: str) -> str:
         """Where the audio for this exact sentence and voice is (or would be) kept."""
-        h = _hash("local", s.voice_model, s.voice, "", spoken)  # same key as before 1.2, so old audio is reused
+        # Short phrases are now checked for garbled audio when made (see local_worker.say), so
+        # theirs is made afresh; everything else keeps the key it always had and is reused.
+        made = "checked" if _SHORT.fullmatch(spoken.strip()) else ""
+        if _RESOUNDED.search(spoken):
+            made += "+r2"
+        if _RESOUNDED3.search(spoken):
+            made += "+r3"
+        h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 
     def extra_voices(self) -> list[local_tts.Engine]:
@@ -163,13 +192,13 @@ class Pipeline:
         if side == "question":
             return T.question_text(self.speakable(s, lines.question), s.blank_word)
         if T.OPEN in lines.question:
-            return T.answer_text(self.speakable(s, lines.question), s.answer_whole_sentence)
+            return T.answer_text(self.speakable(s, T.whole_words(lines.question)), s.answer_whole_sentence)
         return self.speakable(s, lines.answer)
 
     def read_revealed(self, s: Settings, lines: Lines, index: int, count: int, shown: str) -> str | None:
         """Audio for one hidden answer of a one-by-one card: the index-th of `count`.
         `shown` is the text the card displays for it, used if the count doesn't fit ours."""
-        answers = T.MARKED.findall(self.speakable(s, lines.question))
+        answers = T.MARKED.findall(self.speakable(s, T.whole_words(lines.question)))
         if len(answers) == count and 0 <= index < count:
             spoken = T.answer_text(answers[index], True)
         else:
@@ -182,7 +211,7 @@ class Pipeline:
         """Makes the audio for every hidden answer of a one-by-one card ahead of time, in the
         order they are revealed, so each is heard the moment it is clicked. Returns how many."""
         made = 0
-        for answer in T.MARKED.findall(self.speakable(s, lines.question)):
+        for answer in T.MARKED.findall(self.speakable(s, T.whole_words(lines.question))):
             spoken = T.answer_text(answer, True)
             if any(ch.isalnum() for ch in spoken):
                 self.audio(s, spoken)

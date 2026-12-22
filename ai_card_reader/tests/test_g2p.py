@@ -53,5 +53,48 @@ class Words(unittest.TestCase):
             self.assertFalse(set(ps) - allowed, ps)
 
 
+class Names(unittest.TestCase):
+    """Letters and numbers that are part of a name."""
+
+    def test_a_letter_joined_to_a_name_is_the_letter(self):
+        A = g.letters["A"]
+        self.assertEqual(g.phonemes("C3a, C4a, and C5a").count(A), 3)
+        self.assertTrue(g.phonemes("A1c of 7").startswith(A))
+        self.assertEqual(g.phonemes("A-a"), A + " " + A)
+        self.assertIn("(" + A + ")", g.phonemes("Lp(a)"))
+        # the little word is still the little word
+        self.assertTrue(g.phonemes("a C3a level and a dog").startswith("ɐ "))
+        self.assertIn(" ɐ ", g.phonemes("and a dog"))
+
+    def test_people_organisms_and_drugs(self):
+        self.assertEqual(g.phonemes("DiGeorge"), "dɪʤˈɔɹʤ")
+        self.assertEqual(g.phonemes("DiGeorge's"), "dɪʤˈɔɹʤᵻz")
+        self.assertTrue(g.phonemes("Crohn's").startswith("kɹˈOn"))
+        self.assertEqual(g.phonemes("Chagas"), "ʧˈɑɡəs")
+        self.assertEqual(g.phonemes("Listeria monocytogenes").split()[1], "mˌɑnOsItˈɑʤəniz")
+        self.assertEqual(g.phonemes("Bacteroides"), "bˌæktəɹˈYdiz")
+        self.assertEqual(g.phonemes("metoprolol"), "mətˈOpɹəlˌɔl")
+        self.assertEqual(g.phonemes("Metoprolol"), "mətˈOpɹəlˌɔl")
+        self.assertNotIn("tˌɛst", g.phonemes("dehydroepiandrosterone"))
+
+    def test_numbers_inside_names(self):
+        said = lambda words: " ".join(g.phonemes(w) for w in words.split())
+        self.assertEqual(g.phonemes("P450"), said("P four fifty"))
+        self.assertEqual(g.phonemes("gp120"), g.phonemes("gp") + " " + said("one twenty"))
+        self.assertTrue(g.phonemes("FK506").endswith(said("five oh six")))
+        self.assertTrue(g.phonemes("V600E").startswith(said("V six hundred")))
+        self.assertIn(said("two zero two one zero"), g.phonemes("G20210A"))
+        self.assertEqual(g.phonemes("CD4"), g.phonemes("CD") + " " + said("four"))
+        self.assertEqual(g.phonemes("450 mg"), said("four hundred fifty") + " " + g.phonemes("mg"))  # a plain number
+
+    def test_symbols_and_small_names(self):
+        self.assertEqual(g.phonemes("Na"), g.phonemes("sodium"))
+        self.assertEqual(g.phonemes("Fe"), g.phonemes("iron"))
+        self.assertEqual(g.phonemes("Gi"), g.spell("GI"))
+        self.assertEqual(g.phonemes("Vd"), g.spell("VD"))
+        self.assertEqual(g.phonemes("mRNAs"), g.phonemes("mRNA") + "z")
+        self.assertEqual(g.phonemes("Cas9"), "kˈæs " + g.phonemes("nine"))
+
+
 if __name__ == "__main__":
     unittest.main()
