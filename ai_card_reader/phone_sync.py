@@ -32,7 +32,7 @@ from aqt.qt import (
     QVBoxLayout,
     qconnect,
 )
-from aqt.utils import askUser, showInfo, tooltip
+from .main import askUser, showInfo, tooltip
 
 from . import main, phone
 from .local_tts import LocalError
@@ -450,6 +450,86 @@ def auto_prepare(force: bool = False) -> None:
     ).run_in_background()
 
 
+def remove_unneeded_audio() -> None:
+    """On a click, deletes the audio nothing needs any more:
+    - the phone files of cards that are suspended or gone (suspended cards aren't studied);
+    - stored readings on this Mac that no card uses now: those of suspended cards, and earlier
+      versions of a reading whose wording or pronunciation has changed since.
+    The next sync removes the phone files from AnkiWeb and the phone too. If a card comes
+    back, its audio is simply made again."""
+    if not mw.col or mw.state == "profileManager":
+        return
+    if running():
+        tooltip("Audio is being prepared right now. Try again when that has finished.", period=5000)
+        return
+    c = main.config()
+    s = main.settings(c)
+    media_dir, audio_dir = mw.col.media.dir(), main.pipeline.audio_dir
+
+    def look(col: Collection) -> tuple[list[str], int, list[tuple[str, int]]]:
+        in_use = col.db.list("select id from cards where queue != -1")
+        if not in_use:  # an empty or unreadable collection is no reason to delete everything
+            return [], 0, []
+        gone = phone.not_needed(phone.files_in(media_dir), set(in_use))
+        size = 0
+        for name in gone:
+            try:
+                size += os.path.getsize(os.path.join(media_dir, name))
+            except OSError:
+                pass
+        current: set[str] = set()
+        for card_id in in_use:
+            try:
+                lines = main.lines_for(col.get_card(card_id), c)
+            except Exception:
+                return gone, size, []  # can't be sure what is in use: leave the stored readings alone
+            if lines is not None:
+                current |= main.pipeline.readings_of(s, lines)
+        return gone, size, main.pipeline.leftovers(current) if current else []
+
+    def ask(found: tuple[list[str], int, list[tuple[str, int]]]) -> None:
+        gone, size, old = found
+        if not gone and not old:
+            tooltip("All the audio is in use. Nothing to remove.", period=5000)
+            return
+        cards = len({phone.card_of(n) for n in gone})
+        old_size = sum(n for _, n in old)
+        what = []
+        if gone:
+            what.append(f"• {len(gone):,} files made for the phone, of {cards:,} suspended "
+                        f"card{'s' if cards != 1 else ''} ({size / 1e6:.1f} MB)")
+        if old:
+            what.append(f"• {len(old):,} readings stored on this Mac that no card uses any more: earlier versions "
+                        f"of a reading, and readings of suspended cards ({old_size / 1e6:.1f} MB)")
+        if not askUser(
+            "This audio is no longer needed:\n\n" + "\n".join(what) + "\n\nDelete it? It is deleted for good"
+            + (", and the next sync removes the phone files from your phone too" if gone else "")
+            + ".\n\nIf you unsuspend a card later, its audio is made again.",
+            title="AI Card Reader",
+            defaultno=True,
+        ):
+            return
+
+        def delete(col: Collection) -> int:
+            freed = phones.remove(gone, media_dir, audio_dir) if gone else 0
+            for path, _ in old:
+                freed += phone.delete(path)
+            return freed
+
+        def told(freed: int) -> None:
+            tooltip(f"Removed audio that was no longer needed: {freed / 1e6:.1f} MB freed."
+                    + (" Sync to remove it from your phone too." if gone else ""), period=7000)
+            refresh()
+
+        QueryOp(parent=mw, op=delete, success=main.safely(told)).failure(
+            lambda e: showInfo(f"Couldn't remove the audio: {e!r}")
+        ).with_progress("Removing audio…").run_in_background()
+
+    QueryOp(parent=mw, op=look, success=main.safely(ask)).failure(
+        lambda e: showInfo(f"Couldn't look for audio that is no longer needed: {e!r}")
+    ).with_progress("Looking for audio that is no longer needed…").run_in_background()
+
+
 def export_as_heard(card_id: int, side: str, reading: str) -> None:
     """A reading just played in review also goes to the phone."""
     if not is_on() or not mw.col:
@@ -787,6 +867,7 @@ switch_action = main.add(phone_menu, "", lambda: turn_off() if is_on() else turn
 progress_action = main.add(phone_menu, "Show progress…", show_progress)
 prepare_action = main.add(phone_menu, "Prepare more cards…", prepare_dialog)
 stop_action = main.add(phone_menu, "Stop preparing", stop_job)
+main.add(main.menu, "Remove unneeded audio…", remove_unneeded_audio)
 
 
 def refresh() -> None:
@@ -811,6 +892,8 @@ def on_profile_open() -> None:
     except Exception as e:
         print("AI Card Reader: couldn't check the card templates:", repr(e))
     refresh()
+    audio_dir = main.pipeline.audio_dir
+    QTimer.singleShot(12000, main.safely(lambda: main.workers.submit(phones.note_sources, audio_dir)))
     QTimer.singleShot(20000, main.safely(auto_prepare))
 
 

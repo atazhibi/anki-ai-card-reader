@@ -54,6 +54,9 @@ class Phone:
         with self._db() as db:
             # which reading (and speed) each file in the media folder was made from
             db.execute("create table if not exists files (name text primary key, made_from text not null)")
+            # the stored reading on this Mac that the file was made from, so both can go together
+            if "source" not in [row[1] for row in db.execute("pragma table_info(files)")]:
+                db.execute("alter table files add column source text")
 
     @contextlib.contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -80,7 +83,7 @@ class Phone:
         ).hexdigest()
         target = os.path.join(media_dir, name)
         with self._lock, self._db() as db:
-            row = db.execute("select made_from from files where name = ?", (name,)).fetchone()
+            row = db.execute("select made_from, source from files where name = ?", (name,)).fetchone()
         if row and row[0] == made_from and os.path.exists(target):
             return False
         tmp = os.path.join(self.work_dir, f"{threading.get_ident()}_{name}")
@@ -92,8 +95,42 @@ class Phone:
                 if os.path.exists(leftover):
                     os.remove(leftover)
         with self._lock, self._db() as db:
-            db.execute("insert or replace into files values (?, ?)", (name, made_from))
+            db.execute(
+                "insert or replace into files (name, made_from, source) values (?, ?, ?)",
+                (name, made_from, os.path.basename(reading)),
+            )
+        if row and row[1]:
+            self._drop_replaced(row[1], reading)
         return True
+
+    def _drop_replaced(self, old: str, reading: str) -> None:
+        """The file was made before from another stored reading: an earlier wording or
+        pronunciation of the same card. Nothing will ask for that one again, so it goes,
+        unless another card's file was made from it too."""
+        new = os.path.basename(reading)
+        if old == new or not _STORED.match(old) or not _STORED.match(new):
+            return
+        with self._lock, self._db() as db:
+            if db.execute("select 1 from files where source = ? limit 1", (old,)).fetchone():
+                return
+        delete(os.path.join(os.path.dirname(os.path.dirname(reading)), old[:2], old))
+
+    def note_sources(self, audio_dir: str) -> int:
+        """Files made by earlier versions only kept a fingerprint of the reading they were made
+        from. Works out which stored reading that was, once, so that it can be removed when the
+        file is replaced or its card is suspended. Returns how many were worked out."""
+        with self._lock, self._db() as db:
+            unknown = db.execute("select name, made_from from files where source is null").fetchall()
+        if not unknown:
+            return 0
+        known = _fingerprints(audio_dir)
+        with self._lock, self._db() as db:
+            # '' marks a file whose reading is no longer stored, so this isn't tried again
+            db.executemany(
+                "update files set source = ? where name = ? and source is null",
+                [(known.get(made_from, ""), name) for name, made_from in unknown],
+            )
+        return sum(made_from in known for _, made_from in unknown)
 
     def _convert(self, source: str, target: str, speed: float) -> None:
         """A small AAC file of the source, sped up. Falls back to a plain copy."""
@@ -122,6 +159,78 @@ class Phone:
     def forget(self, names: list[str]) -> None:
         with self._lock, self._db() as db:
             db.executemany("delete from files where name = ?", [(n,) for n in names])
+
+
+    def remove(self, names: list[str], media_dir: str, audio_dir: str) -> int:
+        """Deletes these phone files for good, and the stored readings on this Mac that only they
+        were made from. They are not put in Anki's media trash, which would keep taking the space;
+        the add-on can make them again. Returns the bytes freed."""
+        freed = 0
+        with self._lock, self._db() as db:
+            sources, unknown = set(), set()
+            for start in range(0, len(names), 500):
+                part = names[start:start + 500]
+                marks = ",".join("?" * len(part))
+                for source, made_from in db.execute(f"select source, made_from from files where name in ({marks})", part):
+                    if source:
+                        sources.add(source)
+                    else:
+                        unknown.add(made_from)
+                db.execute(f"delete from files where name in ({marks})", part)
+            # a reading that another card's file was also made from stays
+            still_used = {row[0] for row in db.execute("select distinct source from files where source is not null")}
+            still_made = {row[0] for row in db.execute("select made_from from files where source is null")}
+        if unknown:
+            sources.update(_sources_of(unknown - still_made, audio_dir))
+        for name in names:
+            freed += delete(os.path.join(media_dir, name))
+        for source in sources - still_used:
+            if _STORED.match(source):
+                freed += delete(os.path.join(audio_dir, source[:2], source))
+        return freed
+
+
+_STORED = re.compile(r"^[0-9a-f]{64}\.(?:m4a|wav)$")
+
+
+def _fingerprints(audio_dir: str) -> dict[str, str]:
+    """For every stored reading, the fingerprints its phone files would have at each speed."""
+    speeds = [f"{step / 20:.2f}" for step in range(10, 61)]  # 0.5x to 3x
+    known: dict[str, str] = {}
+    for _, _, names in os.walk(audio_dir):
+        for name in names:
+            if _STORED.match(name):
+                for speed in speeds:
+                    known[hashlib.sha256("\x1f".join((name, speed, ENCODING)).encode()).hexdigest()] = name
+    return known
+
+
+def _sources_of(made_from: set[str], audio_dir: str) -> set[str]:
+    """Files made before the source was recorded only kept a fingerprint of it (reading, speed):
+    finds the stored readings that give those fingerprints."""
+    if not made_from:
+        return set()
+    known = _fingerprints(audio_dir)
+    return {known[m] for m in made_from if m in known}
+
+
+def delete(path: str) -> int:
+    try:
+        size = os.path.getsize(path)
+        os.remove(path)
+        return size
+    except OSError:
+        return 0
+
+
+def card_of(name: str) -> int:
+    """The card a phone file belongs to."""
+    return int(name[len(PREFIX):].split("_", 1)[0])
+
+
+def not_needed(names: list[str], cards_in_use: set[int]) -> list[str]:
+    """The phone files of cards that are suspended or no longer exist."""
+    return [n for n in names if card_of(n) not in cards_in_use]
 
 
 def files_in(media_dir: str) -> list[str]:

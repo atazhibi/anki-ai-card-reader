@@ -18,7 +18,34 @@ from anki.sound import SoundOrVideoTag, TTSTag
 from aqt import gui_hooks, mw
 from aqt.qt import QAction, QDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, qconnect
 from aqt.sound import av_player
-from aqt.utils import askUser, showInfo, showText, tooltip
+from aqt import utils as _utils
+from aqt.progress import ProgressDialog
+from aqt.utils import showText
+
+
+def _window() -> Any:
+    """The window a message belongs to. Never Anki's short-lived "Processing…" window: it is destroyed
+    half a second after a background step ends, and a question still open on it then takes Anki down."""
+    try:
+        active = mw.app.activeWindow()
+    except Exception:
+        active = None
+    return mw if active is None or isinstance(active, ProgressDialog) or not active.isVisible() else active
+
+
+def askUser(text: str, **more: Any) -> bool:
+    more.setdefault("parent", _window())
+    return _utils.askUser(text, **more)
+
+
+def showInfo(text: str, **more: Any) -> Any:
+    more.setdefault("parent", _window())
+    return _utils.showInfo(text, **more)
+
+
+def tooltip(text: str, **more: Any) -> None:
+    more.setdefault("parent", _window())
+    _utils.tooltip(text, **more)
 
 from . import local_tts, phone, text as T
 from .local_tts import LocalError

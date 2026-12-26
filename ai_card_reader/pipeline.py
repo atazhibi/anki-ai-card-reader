@@ -82,6 +82,9 @@ _RESOUNDED5 = re.compile(
 )
 
 
+_STORED = re.compile(r"^[0-9a-f]{64}\.(?:m4a|wav)$")
+
+
 def _hash(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
@@ -251,6 +254,35 @@ class Pipeline:
 
     # Housekeeping
     ####################################################################
+
+    def readings_of(self, s: Settings, lines: Lines) -> set[str]:
+        """The names (without ending) of every stored reading this card can use with these
+        settings: its question, answer and Extra, and each hidden answer said on its own."""
+        spoken = [self.spoken_text(s, lines, side) for side in ("question", "answer", "extra")]
+        if T.OPEN in lines.question:
+            spoken += [T.answer_text(a, True) for a in T.MARKED.findall(self.speakable(s, T.whole_words(lines.question)))]
+        return {
+            os.path.basename(self.audio_path(s, text))[:-4] for text in spoken if any(ch.isalnum() for ch in text)
+        }
+
+    def leftovers(self, current: set[str], younger_than: float = 3600.0) -> list[tuple[str, int]]:
+        """Stored readings that no card uses any more, with their sizes: earlier versions of a
+        reading (the wording or a pronunciation has changed since) and readings of cards that
+        are suspended or gone. Files made in the last hour are left alone."""
+        found = []
+        newest = time.time() - younger_than
+        for root, _, names in os.walk(self.audio_dir):
+            for name in names:
+                if not _STORED.match(name) or name[:-4] in current:
+                    continue
+                p = os.path.join(root, name)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if st.st_mtime < newest:
+                    found.append((p, st.st_size))
+        return found
 
     def trim(self, max_mb: int) -> None:
         """Deletes the least recently played audio once the cache is over its size limit."""

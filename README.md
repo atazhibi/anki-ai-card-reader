@@ -51,6 +51,7 @@ Everything is under **Tools > AI Card Reader**:
 | Fix a pronunciation… | Teach the voice a word |
 | Test the voice | Reads a sample sentence |
 | iPhone and iPad | Turn phone audio on, see progress, prepare a whole deck |
+| Remove unneeded audio… | Frees disk space: deletes audio for suspended cards and readings that are no longer used |
 
 During review: `R` replays, `X` reads the Extra field, `5` pauses.
 

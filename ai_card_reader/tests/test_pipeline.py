@@ -37,6 +37,18 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([t for _, t in self.said],
                          ["blank treats CML with translocation 9 22; also give blank.", "Imatinib. sodium"])
 
+    def test_leftovers_are_readings_no_card_uses(self):
+        made = [self.p.read(S, CLOZE, side) for side in ("question", "answer", "extra")]
+        self.p.prepare_reveals(S, CLOZE)
+        earlier = self.p.audio(S, "an earlier wording of the question")
+        current = self.p.readings_of(S, CLOZE)
+        self.assertEqual(len(current), 5)  # question, answer, Extra and the two hidden answers
+        self.assertEqual(self.p.leftovers(current), [])  # nothing made in the last hour is touched
+        found = self.p.leftovers(current, younger_than=-1)
+        self.assertEqual([path for path, _ in found], [earlier])
+        self.assertGreater(found[0][1], 0)
+        self.assertTrue(all(os.path.exists(path) for path in made))
+
     def test_everything_is_cached(self):
         first = self.p.read(S, CLOZE, "question")
         self.assertEqual(self.p.read(S, CLOZE, "question"), first)

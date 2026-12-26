@@ -55,6 +55,116 @@ class OpenFiles(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+class SuspendedCards(unittest.TestCase):
+    def test_which_files_are_not_needed(self):
+        names = [phone.file_name(1, "question"), phone.file_name(1, "answer"), phone.file_name(22, "question")]
+        self.assertEqual(phone.card_of(names[2]), 22)
+        self.assertEqual(phone.not_needed(names, {22}), names[:2])
+        self.assertEqual(phone.not_needed(names, {1, 22}), [])
+
+    def test_their_audio_is_deleted_and_shared_readings_stay(self):
+        import shutil, subprocess, tempfile
+        folder = tempfile.mkdtemp()
+        try:
+            media, audio = os.path.join(folder, "media"), os.path.join(folder, "audio")
+            os.makedirs(media)
+            stored = []
+            for letter in "ab":
+                name = letter * 64 + ".wav"
+                os.makedirs(os.path.join(audio, name[:2]))
+                stored.append(os.path.join(audio, name[:2], name))
+                subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[-1]], check=True)
+            other = os.path.join(media, "lecture.m4a")
+            shutil.copy(stored[0], other)
+            phones = phone.Phone(folder)
+            q1, a1, q2 = phone.file_name(1, "question"), phone.file_name(1, "answer"), phone.file_name(2, "question")
+            phones.export(stored[0], media, q1, 1.0)  # card 1 alone uses reading a
+            phones.export(stored[1], media, a1, 1.0)  # reading b is shared with card 2
+            phones.export(stored[1], media, q2, 1.0)
+            with phones._db() as db:  # as files made by earlier versions were recorded
+                db.execute("update files set source = null")
+            freed = phones.remove(phone.not_needed(phone.files_in(media), {2}), media, audio)
+            self.assertGreater(freed, 0)
+            self.assertEqual(sorted(os.listdir(media)), sorted([q2, "lecture.m4a"]))
+            self.assertFalse(os.path.exists(stored[0]))
+            self.assertTrue(os.path.exists(stored[1]))
+            self.assertEqual(phones.cards(), 1)
+            # the card comes back: its file is made again
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[0]], check=True)
+            self.assertTrue(phones.export(stored[0], media, q1, 1.0))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _stored(self, folder, letters):
+        import subprocess
+        audio, stored = os.path.join(folder, "audio"), {}
+        for letter in letters:
+            name = letter * 64 + ".wav"
+            os.makedirs(os.path.join(audio, name[:2]))
+            stored[letter] = os.path.join(audio, name[:2], name)
+            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[letter]], check=True)
+        return audio, stored
+
+    def test_a_replaced_reading_is_dropped_unless_shared(self):
+        import shutil, tempfile
+        folder = tempfile.mkdtemp()
+        try:
+            media = os.path.join(folder, "media")
+            os.makedirs(media)
+            audio, stored = self._stored(folder, "abc")
+            phones = phone.Phone(folder)
+            q1, q2 = phone.file_name(1, "question"), phone.file_name(2, "question")
+            phones.export(stored["a"], media, q1, 1.0)
+            phones.export(stored["a"], media, q2, 1.0)
+            # the same reading at another speed: nothing is replaced
+            self.assertTrue(phones.export(stored["a"], media, q1, 1.5))
+            self.assertTrue(os.path.exists(stored["a"]))
+            # card 1 is worded differently now; card 2 still uses the old reading
+            phones.export(stored["b"], media, q1, 1.5)
+            self.assertTrue(os.path.exists(stored["a"]))
+            # card 2 changes too: now nothing uses it
+            phones.export(stored["c"], media, q2, 1.0)
+            self.assertFalse(os.path.exists(stored["a"]))
+            self.assertTrue(os.path.exists(stored["b"]) and os.path.exists(stored["c"]))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_older_files_learn_which_reading_they_came_from(self):
+        import shutil, tempfile
+        folder = tempfile.mkdtemp()
+        try:
+            media = os.path.join(folder, "media")
+            os.makedirs(media)
+            audio, stored = self._stored(folder, "d")
+            phones = phone.Phone(folder)
+            phones.export(stored["d"], media, phone.file_name(7, "question"), 1.35)
+            with phones._db() as db:
+                db.execute("update files set source = null")
+                db.execute("insert into files (name, made_from) values ('_acr_8_q.m4a', 'unknown')")
+            self.assertEqual(phones.note_sources(audio), 1)
+            with phones._db() as db:
+                self.assertEqual(dict(db.execute("select name, source from files")),
+                                 {"_acr_7_q.m4a": os.path.basename(stored["d"]), "_acr_8_q.m4a": ""})
+            self.assertEqual(phones.note_sources(audio), 0)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_older_records_gain_the_new_column(self):
+        import shutil, sqlite3, tempfile
+        folder = tempfile.mkdtemp()
+        try:
+            db = sqlite3.connect(os.path.join(folder, "phone.db"))
+            db.execute("create table files (name text primary key, made_from text not null)")
+            db.execute("insert into files values ('_acr_5_q.m4a', 'x')")
+            db.commit(); db.close()
+            phones = phone.Phone(folder)
+            self.assertEqual(phones.cards(), 1)
+            self.assertEqual(phones.remove(["_acr_5_q.m4a"], folder, folder), 0)
+            self.assertEqual(phones.cards(), 0)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class PlainWording(unittest.TestCase):
     def test_symbols_become_words_and_marks_stay(self):
         text = f"t(9;22) → ↑ activity; treat with {T.OPEN}imatinib{T.CLOSE}. PaO2 < 60 mmHg, 7.5%. CN VII palsy, lasts 3-5 days"
