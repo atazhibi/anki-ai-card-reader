@@ -153,10 +153,100 @@ class CardHabits(unittest.TestCase):
         say = T.plain_speakable
         self.assertEqual(say("3'→5' exonuclease"), "3 prime to 5 prime exonuclease")
         self.assertEqual(say("Elderly women (~70 years)"), "Elderly women (about 70 years)")
-        self.assertEqual(say("females (~40 y.o.)"), "females (about 40 year old)")
+        self.assertEqual(say("females (~40 y.o.)"), "females (about 40 years old)")
         self.assertEqual(say("feeds (q2h)"), "feeds (every 2 hours)")
         self.assertEqual(say("The bundle of His and the His-Purkinje system. His fever"), "The bundle of Hiss and the Hiss-Purkinje system. His fever")
         self.assertEqual(say("teeth (aka notched incisors)"), "teeth (also known as notched incisors)")
+
+
+class Reviewed(unittest.TestCase):
+    """Wording corrected when every card front was reviewed."""
+
+    def same(self, pairs):
+        for written, said in pairs:
+            self.assertEqual(T.plain_speakable(written), said, written)
+
+    def test_roman_numerals(self):
+        self.same((
+            ("CN III, IV, V1, VI", "cranial nerves three, four, V1, six"),
+            ("CN II and III", "cranial nerves two and three"),
+            ("Grade I-II (out of VI)", "Grade one to two (out of six)"),
+            ("V, VI, VII, and VIII", "five, six, seven, and eight"),
+            ("angiotensin II-bound", "angiotensin two-bound"),
+            ("class IC antiarrhythmics", "class one C antiarrhythmics"),
+            ("NFII", "NF two"),
+            ("penicillin V", "penicillin V"),
+        ))
+
+    def test_greek_letters_are_their_own_word(self):
+        self.same((
+            ("TGFβ and IκB", "TGF beta and I kappa B"), ("πc", "pi c"), ("11β-hydroxylase", "11 beta-hydroxylase"),
+            ("a(n) α2-adrenergic agonist", "an alpha 2-adrenergic agonist"), ("β-blocker", "beta-blocker"),
+        ))
+
+    def test_signs(self):
+        self.same((
+            ("65+ years", "65 plus years"), ("CD4+ count", "CD4 count"), ("CD8+ T cells", "CD8 positive T cells"),
+            ("NAD^+", "NAD plus"), ("Na^+-K^+-2Cl^- cotransporter", "sodium-potassium-2chloride cotransporter"),
+            ("HPO4^2-", "HPO4 2 minus"), ("less than -2.5", "less than negative 2.5"),
+            ("IL-4, -5, and -13", "IL-4, -5, and -13"), ("1 - specificity", "1 minus specificity"),
+            ("p^2 + 2pq + q^2 = 1", "p squared plus 2pq plus q squared equals 1"),
+            ("Colon >> Gastric", "Colon much greater than Gastric"), ("≥ 2 of the following", "at least 2 of the following"),
+        ))
+
+    def test_sums_and_lists(self):
+        self.same((
+            ("SV = EDV - ESV", "SV equals EDV minus ESV"), ("EF = SV / EDV", "EF equals SV over EDV"),
+            ("pain = HTN / MI / stroke", "pain equals hypertension or MI or stroke"),
+            ("fever / chills", "fever or chills"), ("stage (3 - 5 years old)", "stage (3 to 5 years old)"),
+            ("ampicillin / penicillin", "ampicillin or penicillin"),
+            ("piperacillin/tazobactam", "piperacillin-tazobactam"), ("nausea/vomiting", "nausea and vomiting"),
+        ))
+
+    def test_ratios_and_rates(self):
+        self.same((
+            ("BUN:creatinine ratio of 15:1", "BUN to creatinine ratio of 15 to 1"), ("LH:FSH", "LH to FSH"),
+            ("O157:H7", "O157:H7"), ("3 waves/minute", "3 waves per minute"), ("T12/L1", "T12/L1"),
+            ("HIV-1/2", "HIV-1 or 2"), ("CDK 4/6", "CDK 4 and 6"), ("a 2/6 systolic murmur", "a 2 out of 6 systolic murmur"),
+            ("lateral 3 1/2 fingers", "lateral 3 and a half fingers"), ("C5-T1", "C5 to T1"),
+            ("between 1 - 3 days", "between 1 and 3 days"), ("2,3-BPG", "2 3-BPG"),
+        ))
+
+    def test_units(self):
+        self.same((
+            ("> 1 cm", "greater than 1 centimeter"), ("2 cm", "2 centimeters"), ("0.1 mg", "0.1 milligrams"),
+            ("area > 1 cm^2", "area greater than 1 square centimeter"), ("80 μm^3", "80 cubic micrometers"),
+            ("an 8-cm mass", "an 8-centimeter mass"), ("(kg)", "(kilograms)"), ("0.2 mV", "0.2 millivolts"),
+            ("40 ms", "40 milliseconds"), ("< 8 y.o.", "less than 8 years old"), ("a 5 y.o. boy", "a 5 year old boy"),
+            ("10 yr. risk", "10 year risk"), ("q10y", "every 10 years"), ("70 cm H2O", "70 centimeters of water"),
+        ))
+
+    def test_plurals_in_brackets(self):
+        self.same((
+            ("Which neurotransmitter(s) is/are metabolized", "Which neurotransmitters are metabolized"),
+            ("within one day(s)", "within one day"), ("bud(s) contribute(s)", "buds contribute"),
+            ("type(s) of receptor(s)", "types of receptors"),
+        ))
+
+    def test_shorthand_read_in_full(self):
+        self.same((
+            ("CXR shows HTN", "chest X-ray shows hypertension"), ("IFN-γ", "interferon-gamma"),
+            ("POD 3", "postoperative day 3"), ("SQ injection", "subcutaneous injection"),
+            ("given SQ", "given subcutaneously"), ("anti-HBs", "anti-HB S"), ("99mTc-pertechnetate", "technetium 99m-pertechnetate"),
+            ("Long buccal n. Mental n.", "Long buccal nerve. Mental nerve."), ("Vibrio spp.?", "Vibrio species?"),
+            ("t(9;22) translocation", "9 22 translocation"), ("hemoglobin H (hemoglobin H)", "hemoglobin H"),
+            ("None :)", "None"), ('a(n) "onion-skin" appearance', 'an "onion-skin" appearance'), ("a(n) M spike", "an M spike"),
+        ))
+
+    def test_subscripts(self):
+        self.assertEqual(
+            T.html_to_text("R<sub>total</sub> = R<sub>1</sub>; H<sub>2</sub>O; V<sub>d</sub>; P<sub>pulm artery</sub>"),
+            "R total = R1; H2O; Vd; P pulm artery",
+        )
+
+    def test_picture_credits_are_not_read(self):
+        self.assertEqual(T.html_to_text("Koplik spots<br>Photo credit: CDC, via Wikimedia Commons"), "Koplik spots")
+        self.assertEqual(T.html_to_text("See www.example.org for more"), "See for more")
 
 
 if __name__ == "__main__":

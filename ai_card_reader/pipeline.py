@@ -82,6 +82,42 @@ _RESOUNDED5 = re.compile(
 )
 
 
+# Words corrected after every word on the cards' fronts and backs was reviewed ("r6"): stress and
+# vowels of medical words (nephropathy, axillary, lipase, trisomy), abbreviations now said as
+# words (HOCM, FENa, SCFE), and words whose sound depends on their role (moderate, diffuse, tears).
+_RESOUNDED6 = (
+    re.compile(
+    r"\b(?:abcess|alphalpha|amyotrophic|anastomoses|aneoplastic|angiopathy|ankylosis|antibacterial|antiporter|appendiceal|aqueous|avascular|axillary|"
+    r"axoplasmic|azelaic|bases|biliverdin|biopsied|borborygmi|bowing|bronchiolar|bruit|caseating|cation|chancre|chancres|chancroid|chat|choroidal|cinulin|"
+    r"cisterna|cisternae|cobalamin|conjunctivae|counterpressure|cuboidal|deamidated|diencephalic|diffused|diffuses|diffusing|dipyridamole|disodium|disomy|"
+    r"dives|dorsi|dysuria|elek's|endograft|endplate|enterococci|eteplirsen|ethmoidal|exotoxic|fauces|fibrinolytic|filamentous|fractionated|fumarate|"
+    r"gastropathy|glomerulonephropathy|hapten|hemianopsia|hemiblock|hemiblocks|hemifield|hemifields|hemin|hemosiderin|heterodimer|hordeolum|hyperpnea|"
+    r"hypothermia|hypothermic|inter|isoform|isoforms|isograft|isoproterenol|isotretinoin|keratoses|lacunae|lacunar|laparoscopic|laryngospasm|laryngospasms|"
+    r"ligase|lipase|lipoblast|lipodermatosclerosis|lived|livedo|lyase|mahi|metacarpal|metacarpus|metaplastic|metatarsal|metatarsus|microglia|microtubule|"
+    r"microvilli|midaxillary|midshaft|missense|molluscum|monoblast|monoblasts|monosomy|multiforme|multiplied|musculoaponeurotic|musculocutaneous|myogenin|"
+    r"nasolabial|necrobiosis|nematode|nephropathy|neuropore|neuropores|noncaseating|otologic|outpouching|palisading|papain|patent|peri|periappendiceal|"
+    r"pericholecystic|phentermine|phonophobia|phospholipase|pierre|pii|pili|pipestem|plasmalogen|plasmalogens|pleiotropic|pointes|pretest|prion|propria|"
+    r"pseudohermaphroditism|pseudopalisading|rapprochement|ribosomal|riskexposed|riskunexposed|robin|romana|sclerosing|sigmaover|slough|speculum|sternohyoid|"
+    r"stonesdue|subungual|sucralfate|suprasternal|syringomyelia|thrombolysis|titratable|torsades|tours|transcobalamin|tretinoin|trisomy|ultrafilterable|"
+    r"unfractionated|ungual|uricosuric|uricosurics|uropathy|vasodilatory|vertebrae|villi|virologic|vitiligo|who've|xray|moderate|diffuse|relapse|"
+    r"precipitates|tears?|coordinates?|correlates?|ejaculate|degenerates|duplicates|aggregates|excises?|opiates?|approximates?|absent|permits|winds|object|"
+    r"compresses|suspects|diagnoses|contrast|deliberate|mouth|augment|alternate|separate|foliate|articulates?)(?:'s|s|es)?\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+    r"\b(?:ACAT|ACOM|AComm|ADAMTS|APUD|ARFID|ARNI|ASCA|Acomm|BABL|BAK|BAX|BEAP|CAAT|CAM|CARBS|CASH'D|CAUTI|CCEL|CMAP|COMT|COP|CoV|CysLT|DICS|DOPAC|EHEC|EPEC|"
+    r"ETEC|EVAR|FEN|FENa|FIB|FcepsilonR|FeNa|GAD|GAG|GEF|GNAS|HBIG|HFpEF|HFrEF|HIDA|HIF|HIPAA|HOCM|HOX|HSIL|HTIG|IGRA|KAL|Ke|LCAT|LOD|LSIL|MALTomas|MCAD|MEK|"
+    r"MUTYH|MYCC|MYCL|MYCN|MyCZ|NAFLD|NAG|NAM|NAPQI|NEC|PALS|PAMP|PAPP|PAX|PCOM|PComm|PECAM|PEG|PEP|PEPCK|PEX|PIGA|PIP|PNET|Pcomm|PiG|SAM|SCFE|SERPINA|SHOX|"
+    r"SIG|SMAS|SNP|SOD|SPEC'D|SPEP|SPPARTAS|SpeB|TAP|TATA|TREC|TRPV|TURP|Ts|UPEC|UPEP|URAT|VASc|VBAC|VEGFR|VIT|VZIG|YOP|YOPS|centiMorgans|eFAST|fMet|"
+    r"gccgccRccAUGG|qSOFA|IS|BAD|CAN|LOT|SAD|NET|HAG|NOD|RAG|MAD|DAB|DIG|JET|CAP|ICE|RIB|DIP|FIT|GAP|CAR)s?\b"
+    ),
+    re.compile(
+    r"\b(?:do|does|did)\b[^.?!()]*\bpresent\b|\b(?:in|very|too|so) close\b|\bclose (?:quarters|relationships?|association|attention)\b|\bA minus\b|"
+    r"\b[A-Za-z]*[a-z]{3}[A-Z]{2}[A-Za-z]*\b|\b(?:CagA|VanA)\b|\b(?:HYPER|HYPO|EN|AB|AD|RE|IN|EX)[a-z]{5,}\b"
+    ),
+)
+
+
 _STORED = re.compile(r"^[0-9a-f]{64}\.(?:m4a|wav)$")
 
 
@@ -160,6 +196,8 @@ class Pipeline:
             made += "+r4"
         if _RESOUNDED5.search(spoken):
             made += "+r5"
+        if any(p.search(spoken) for p in _RESOUNDED6):
+            made += "+r6"
         h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 

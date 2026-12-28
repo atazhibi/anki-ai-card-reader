@@ -96,20 +96,44 @@ _SOUND = re.compile(r"\[sound:[^\]]*\]|\[anki:[^\]]*\]")
 _BREAK = re.compile(r"(?i)<br\s*/?>|</?(div|p|li|tr|h[1-6]|ul|ol|table|blockquote|dd|dt)\b[^>]*>")
 _CELL = re.compile(r"(?i)</t[dh]\s*>")
 _SUP = re.compile(r"(?is)<sup\b[^>]*>(.*?)</sup\s*>")
+_SUB = re.compile(r"(?is)(?<=[A-Za-z\])])<sub\b[^>]*>(.*?)</sub\s*>")
+_SUB_WORD = re.compile(r"[A-Za-z]{3,}(?:[ -][A-Za-z]+)*")
 _TAG = re.compile(r"(?s)<[^>]*>")
 _ENDS_SENTENCE = re.compile(rf"[.!?:;,]{re.escape(CLOSE)}?$")
 
 
+# What sits under a card's pictures and is not part of what the card teaches: who took the
+# photo, its licence, web addresses, journal references. Cut from the mark to the end of the line.
+_CREDIT = re.compile(
+    r"(?i)(?:\b(?:photos?|images?|figures?|pictures?|illustrations?|videos?|audio|diagrams?|animations?)(?:\(s\))?"
+    r"\s+(?:\([^)]*\)\s*)?(?:credit\w*|courtesy\s*:|sources?\s*:)"
+    r"|\bimages?(?:\(s\))? (?:provided|licensed) by\b|;?\s*\bthe supplementary image\b|,?\s*\blicensed under\b"
+    r"|\(?\bCC[ -]BY\b|,?\s*\bvia Wikimedia Commons\b|\(?©|\(?\bused with permission\b|\bpurchase full access\b"
+    r"|\ball rights reserved\b|\bexplicit consent sought\b).*$"
+)
+_REFERENCE = re.compile(r"(?i)\bdoi:\s*10\.|\bPMC?ID:\s*\w+")
+_URL = re.compile(r"(?i)[\[(]?\b(?:https?://|www\.)[^\s\])]+[\])]?|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|edu|gov|nl|uk|ca|io)\b(?:/\S*)?")
+
+
+def _drop_credit(line: str) -> str:
+    if _REFERENCE.search(line):
+        return ""
+    return _URL.sub(" ", _CREDIT.sub("", line))
+
+
 def html_to_text(field_html: str) -> str:
-    """Plain text of a field: no tags, pictures or sound, one sentence per line of the card."""
+    """Plain text of a field: no tags, pictures, sound or picture credits, one sentence per
+    line of the card."""
     text = _DROP_BLOCKS.sub(" ", field_html)
     text = _SOUND.sub(" ", text)
     text = _SUP.sub(lambda m: "^" + m.group(1) if m.group(1).strip() else "", text)
+    # a word written as a subscript is a word of its own: R<sub>total</sub>, P<sub>pulm artery</sub>
+    text = _SUB.sub(lambda m: (" " if _SUB_WORD.fullmatch(_TAG.sub("", m.group(1)).strip()) else "") + m.group(1), text)
     text = _BREAK.sub("\n", text)
     text = _CELL.sub(", ", text)
     text = _TAG.sub("", text)
     text = html.unescape(text).replace("\xa0", " ")
-    lines = [re.sub(r"\s+", " ", line).strip(" ,") for line in text.split("\n")]
+    lines = [re.sub(r"\s+", " ", _drop_credit(line)).strip(" ,") for line in text.split("\n")]
     out = ""
     for line in lines:
         if not line:
@@ -194,7 +218,7 @@ _CHARS = {
     "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9",
     "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁺": "+", "⁻": "-", "−": "-", "º": "°",
     "′": " prime", "½": " one half", "“": '"', "”": '"', "‘": "'", "’": "'", "​": "", "‌": "", "‍": "",
-    "⊕": " positive ", "⊝": " negative ", "♥": "",
+    "⊕": " positive ", "⊝": " negative ", "J♥NES": "JONES", "♥": " heart ",
 }
 _WORDS = {
     "→": " leads to ", "⇒": " leads to ", "←": " comes from ", "↔": " both ways with ",
@@ -207,6 +231,19 @@ _WORDS = {
     "Α": "alpha", "∞": "infinity", "•": ". ", "–": "-", "—": ", ", "#": " number ", "&": " and ",
 }
 _SYMBOL = re.compile("|".join(re.escape(k) for k in sorted(_WORDS, key=len, reverse=True)))
+_GREEK = frozenset("αβγδεζηθκλμµπρστφχ𝜒ψΨωΑ")
+
+
+def _symbol(m: re.Match) -> str:
+    """A symbol in words. A Greek letter written against other letters is still its own word:
+    "TGFβ" is TGF beta, "πc" pi c, "IκB" I kappa B."""
+    word = _WORDS[m.group(0)]
+    if m.group(0) not in _GREEK:
+        return word
+    before = m.string[m.start() - 1 : m.start()]
+    after = m.string[m.end() : m.end() + 1]
+    return (" " if before.isalnum() else "") + word + (" " if after.isalnum() else "")
+
 
 _IONS = [
     (r"HCO3", r"-", "bicarbonate"), (r"PO4", r"3-", "phosphate"), (r"NH4", r"\+", "ammonium"),
@@ -215,7 +252,7 @@ _IONS = [
     (r"Zn", r"2\+", "zinc"), (r"Cu", r"2\+", "copper"), (r"Li", r"\+", "lithium"), (r"H", r"\+", "hydrogen"),
 ]
 _ION_RULES = [
-    (re.compile(rf"(?<![A-Za-z0-9]){symbol}\^?{charge}(?![A-Za-z0-9+])"), name) for symbol, charge, name in _IONS
+    (re.compile(rf"(?<![A-Za-z]){symbol}\^?{charge}(?![A-Za-z0-9+])"), name) for symbol, charge, name in _IONS
 ]
 
 _ION_NAMES = "|".join(sorted({name for _, _, name in _IONS}))
@@ -226,7 +263,7 @@ _ONES = {"I": "one", "II": "two", "III": "three", "IV": "four", "V": "five", "VI
 # A Roman numeral after one of these is a number; elsewhere "I", "V", "X" and "IV" are letters
 # (troponin I, penicillin V, fragile X, IV fluids)
 _NUMBERED = (
-    "CN|nerves?|types?|class(?:es)?|MHC|angiotensin|neurofibromatosis|(?:anti-)?factors?|synthetase|leads?|"
+    "CNs?|nerves?|types?|class(?:es)?|MHC|angiotensin|neurofibromatosis|(?:anti-)?factors?|synthetase|leads?|"
     "antithrombin|topoisomerase|phases?|polymerase|zones?|meiosis|complex(?:es)?|grades?|stages?|Chiari|"
     "bipolar|CIN|uroporphyrinogen|coproporphyrinogen|dehydropeptidase|collagen|MEN|hypersensitivity|"
     "deiodinase|Tanner|schedule|category|groups?|levels?|apolipoprotein|hexokinase|carnitine acyltransferase|"
@@ -237,8 +274,17 @@ _NUMBERED = (
 # Activated clotting factors and drug classes: Xa, VIIa, GPIIb/IIIa, class Ia
 _ROMAN_LETTER = re.compile(r"\b(G[Pp])?(XIII|XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)([abc])\b")
 _ROMAN_CLASS = re.compile(r"\b([Cc]lass(?:es)? )(III|II|I)([ABC])\b")
-_ROMAN_ALWAYS = re.compile(r"\b(II|III|VII|VIII|IX|XI|XII|XIII)\b(?![-'])")
-_ROMAN_AFTER = re.compile(rf"\b((?:{_NUMBERED})\s*{_M}?\s*)(IV|VI|I|V|X)\b(?!-ray)", re.I)
+_ROMAN_ALWAYS = re.compile(r"\b(II|III|VII|VIII|IX|XI|XII|XIII)\b(?!')(?!-(?![a-z]))")
+_RN = "I{1,3}|IV|VI{0,3}|IX|XI{0,2}|X"
+_ROMAN_RANGE = re.compile(rf"\b({_RN})\s?[-–]\s?({_RN})\b(?![-'])")
+_ROMAN_GLUED = re.compile(r"\b(NF|AT|COP)(III|II|I)\b")
+_ROMAN_OUT_OF = re.compile(r"\b(out of\s)(IV|VI|V|X|I)\b")
+_ROMAN_DRUG_CLASS = re.compile(r"\bI([ABC])(?=\s*(?:=|antiarrhythmics?\b))")
+_NUMBER_WORD = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+_ROMAN_BEFORE = re.compile(rf"\b(VI|V|X|I)(?=(?:,| and| or|, and|, or)\s(?:{_NUMBER_WORD})\b)")
+_ROMAN_AFTER_V1 = re.compile(rf"\b(V[123]{CLOSE}?,\s)(VI)\b")
+_SEVERAL_NERVES = re.compile(r"\bCN(?=\s(?:[IVX]+|\d+)(?:,|\s?[-–]\s?[IVX\d]|\s(?:and|or|through|to)\b))")
+_ROMAN_AFTER = re.compile(rf"\b((?i:{_NUMBERED})\s*{_M}?\s*)(IV|VI|I|V|X)\b(?!-ray)")
 _ROMAN_LIST = re.compile(
     rf"\b((?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve){CLOSE}?(?:,| and| or|, and|, or| to| -)\s*{_M}?\s*)(IV|VI|I|V|X)\b"
 )
@@ -260,9 +306,96 @@ _AFTER_NUMBER = {"mg": "milligrams", "mcg": "micrograms", "μg": "micrograms", "
                  "IU": "international units", "Hz": "hertz", "kcal": "kilocalories", "hr": "hours", "hrs": "hours",
                  "min": "minutes", "sec": "seconds", "wk": "weeks", "wks": "weeks", "yo": "year old",
                  "yr": "years", "yrs": "years", "lbs": "pounds", "lb": "pounds", "oz": "ounces",
-                 "mmHg": "millimeters of mercury", "g": "grams", "ng": "nanograms", "μL": "microliters"}
+                 "mmHg": "millimeters of mercury", "g": "grams", "ng": "nanograms", "μL": "microliters",
+                 "ms": "milliseconds", "msec": "milliseconds", "mV": "millivolts"}
+_ALONE = {"kg": "kilograms", "kgs": "kilograms", "cm": "centimeters", "cms": "centimeters", "mL": "milliliters",
+          "mV": "millivolts", "μg": "micrograms", "µg": "micrograms", "μL": "microliters", "µL": "microliters",
+          "μm": "micrometers", "µm": "micrometers", "μM": "micromolar", "µM": "micromolar", "μmol": "micromoles",
+          "µmol": "micromoles", "μU": "micro units", "µU": "micro units", "muU": "micro units"}
+_AREA = {"cm": "centimeters", "mm": "millimeters", "m": "meters", "μm": "micrometers", "µm": "micrometers"}
+
+# Shorthand that is always read out in full, and memory aids spelled oddly on purpose
+_SAY = {
+    "CXR": "chest X-ray", "CXRs": "chest X-rays", "XR": "X-ray", "TVUS": "transvaginal ultrasound",
+    "LLQ": "left lower quadrant", "RLQ": "right lower quadrant", "RUQ": "right upper quadrant",
+    "LUQ": "left upper quadrant", "HTN": "hypertension", "PCN": "penicillin", "IFN": "interferon",
+    "IFNs": "interferons", "ACh": "acetylcholine", "AChE": "acetylcholinesterase", "AChR": "acetylcholine receptor",
+    "AChRs": "acetylcholine receptors", "Cr": "creatinine", "LCX": "left circumflex", "LMW": "low molecular weight",
+    "LMWH": "low molecular weight heparin", "AAA": "triple A", "ddx": "differential diagnosis",
+    "DDx": "differential diagnosis", "Ddx": "differential diagnosis", "vCJD": "variant CJD",
+    "mtDNA": "mitochondrial DNA", "miRNA": "micro RNA", "miRNAs": "micro RNAs", "hrHPV": "high risk HPV",
+    "pRBC": "packed red blood cell", "pRBCs": "packed red blood cells", "ACEI": "ACE inhibitor",
+    "ACEIs": "ACE inhibitors", "ACEi": "ACE inhibitor", "ACEis": "ACE inhibitors", "MAPKK": "MAP kinase kinase",
+    "MAPK": "MAP kinase", "NE": "norepinephrine", "EPI": "epinephrine", "UNa": "urine sodium",
+    "PNa": "plasma sodium", "UOsm": "urine osmolality", "ATTRmt": "ATTR mutant", "ATTRwt": "ATTR wild type",
+    "TgAbs": "TG antibodies", "TPOAbs": "TPO antibodies", "TRAbs": "TR antibodies", "TRAb": "TR antibody",
+    "HBs": "HB S", "ddl": "DDI", "ddI": "DDI",
+    "HAMAARTOMAS": "hamartomas", "DUMBBELSS": "dumbbells", "TRAPSS": "traps", "DRAAINS": "drains",
+    "HHELPSSS": "helps", "SSSTOP": "stop", "HHAVOCS": "havocs", "CHuGG": "chug", "HARDASS": "hard ass",
+}
+# Two drugs given as one: "piperacillin/tazobactam" is not piperacillin or tazobactam
+_COMBINED_DRUGS = (
+    "(?:piperacillin|ceftolozane)\\s?/\\s?tazobactam|ampicillin\\s?/\\s?sulbactam|(?:amoxicillin|ticarcillin)\\s?/\\s?clavulan"
+    "|imipenem\\s?/\\s?cilastatin|ceftazidime\\s?/\\s?avibactam|trimethoprim\\s?/\\s?sulfamethoxazole"
+    "|buprenorphine\\s?/\\s?naloxone|levodopa\\s?/\\s?carbidopa|carbidopa\\s?/\\s?levodopa|sacubitril\\s?/\\s?valsartan"
+    "|lopinavir\\s?/\\s?ritonavir|emtricitabine\\s?/\\s?tenofovir|ezetimibe\\s?/\\s?simvastatin"
+    "|quinupristin\\s?/\\s?dalfopristin|atovaquone\\s?/\\s?proguanil|artemether\\s?/\\s?lumefantrine"
+    "|sulfadoxine\\s?/\\s?pyrimethamine|lumacaftor\\s?/\\s?ivacaftor|olanzapine\\s?/\\s?fluoxetine"
+)
 _alt = lambda d: "|".join(re.escape(k) for k in sorted(d, key=len, reverse=True))  # noqa: E731
 _THIRDS = {"2": "half", "3": "third", "4": "quarter", "5": "fifth", "6": "sixth", "8": "eighth", "10": "tenth"}
+_SENTENCE_START = re.compile(r"[.?!;]\s")
+
+
+def _in_formula(m: re.Match) -> bool:
+    """Whether the match sits in a formula: after an "=" in the same sentence."""
+    before = m.string[: m.start()]
+    ends = [e.end() for e in _SENTENCE_START.finditer(before)]
+    return "=" in before[ends[-1] if ends else 0 :]
+
+
+def _sum(m: re.Match) -> bool:
+    """Whether the " / " or " - " matched is arithmetic: it sits after an "=", and has brackets,
+    a multiplication, two symbols ("SV / EDV") or the same word ("O2 content - venous O2 content")
+    around it. Otherwise it is the card writer's "or" or a dash."""
+    if not _in_formula(m):
+        return False
+    text = m.string
+    left, right = text[: m.start()].split(), text[m.end():].split()
+    a, b = (left[-1] if left else ""), (right[0] if right else "")
+    if a[-1:].isdigit() and b[:1].isdigit() and "-" in m.group(0):
+        return False  # "3 - 5 years"
+    if a.endswith(")") or b.startswith("("):
+        return True
+    if "/" in m.group(0) and (" / " in text[m.end(): m.end() + 60] or " / " in text[max(0, m.start() - 60): m.start()]):
+        return False  # "HTN / MI / stroke" is a list
+    symbol = re.compile(r"[A-Z][A-Za-z0-9]{0,5}$|\d+$")
+    if symbol.match(a.strip(CLOSE)) and symbol.match(b.strip(OPEN).rstrip(".,;?)")):
+        return True
+    shared = {w.strip(".,;?()").lower() for w in left[-3:]} & {w.strip(".,;?()").lower() for w in right[:3]}
+    return bool(shared - {"", "of", "the", "a", "and", "or", "in"})
+
+
+def _slash(m: re.Match) -> str:
+    return m.group(0).replace("/", "over" if _sum(m) else "or")
+
+
+def _dash(m: re.Match) -> str:
+    return " minus " if _sum(m) else m.group(0)
+
+
+def _years_old(m: re.Match) -> str:
+    """ "a 5 y.o. boy" is a five year old boy; "under 8 y.o." is under eight years old."""
+    before, after = m.string[: m.start()], m.string[m.end():]
+    one = re.search(r"\b(?:an?|the|this|that|in)\s+\d+[\s-]?$", before, re.I) or re.match(
+        r"\s+(?:boy|girl|man|woman|male|female|child|patient|infant|toddler|adolescent|adult|[MF]\b)", after)
+    return "year old" if one else "years old"
+
+
+def _anatomy(word: str):
+    """ "ulnar n." is the ulnar nerve; the full stop stays when it also ends the sentence."""
+    return lambda m: f" {word}" + ("." if re.match(r"\s+[A-Z]|\s*$", m.string[m.end():]) else "")
+
 _SMALL = "zero one two three four five six seven eight nine".split()
 
 
@@ -291,16 +424,40 @@ _RULES: list[tuple[re.Pattern, object]] = [
     # card-writing habits: "a(n)", "arch(es)", "3' end", "Na+ / H2O", "improve / normalize"
     # "a(n) inhibitor" is "an inhibitor"; before a hidden answer it stays "a" ("a blank")
     (re.compile(
-        r"\b([Aa])\(n\)(?=\s+(?:[aeiAEI]|[oO](?!ne\b|nce\b)|[uU](?:n(?!i)|[lpmdg]|r[gtnc]|tt)|hour|honest|heir"
+        r"\b([Aa])\(n\)(?=\s+[\"']?(?:[aeiAEIαεηω]|[oO](?!ne\b|nce\b)|[uU](?:n(?!i)|[lpmdg]|r[gtnc]|tt)|hour|honest|heir"
         r"|8|11\b|18\b|(?!(?:REM|MEK|STEMI|RAS|SARS|SIRS|MALT|MEN|HELLP|HIDA|FAST|FISH|LASIK|SERM|LEEP|NICU|RAST|SCID|SIDS|MERS|ROS|HIV-?\d)\b)"
-        r"[AEFHILMNORSX](?=[A-Z0-9]|-[A-Za-z0-9])))"
+        r"[AEFHILMNORSX](?=[A-Z0-9]|-[A-Za-z0-9]|\s[a-z])))"
     ), r"\1n"),
     (re.compile(r"\b([Aa])\(n\)"), r"\1"),
     (re.compile(r"(?<![A-Za-z0-9])([35])'\s*(?:→|->|-|to)\s*([35])'"), r"\1 prime to \2 prime"),
     (re.compile(r"~\s*(?=\d)"), "about "),
-    (re.compile(r"\by\.o\.(?=\s*[)A-Z]|\s*$)"), "year old"),
-    (re.compile(r"\by\.o\.?"), "year old"),
+    (re.compile(r"\by\.o\.?"), _years_old),
+    (re.compile(r"(?<=\d)[ -]?yr\.?(?=[ -](?:risk|survival|mortality|history|follow|period|interval)\b)"), " year"),
     (re.compile(r"\bq(\d+)h\b"), r"every \1 hours"),
+    (re.compile(r"\bq(\d+)(?:y|yrs?)\b"), r"every \1 years"),
+    (re.compile(r"\bq(\d+)(?:wks?|w)\b"), r"every \1 weeks"),
+    (re.compile(r"\bq(\d+)mo\b"), r"every \1 months"),
+    (re.compile(r"\bq(\d+)d\b"), r"every \1 days"),
+    (re.compile(r"\bchrom\.\s?(?=\d)"), "chromosome "),
+    (re.compile(r"\bis\s?/\s?are(?=\s+(?:one|1|a|an)\b)"), "is"),
+    (re.compile(r"\s*:-?\)"), ""),
+    (re.compile(r":\s*=\s*(?=\d)"), ": "),
+    (re.compile(r"(?<=\s)>>(?=\s)"), "much greater than"),
+    (re.compile(r"≥\s?(\d+) of\b"), r"at least \1 of"),
+    (re.compile(r"(?i)\b(conver(?:sion|ts?|ted|ting) (?:of )?[^.;→]{1,80}?)\s*→\s*"), r"\1 to "),
+    # "which strain(s) ... is/are", "one week(s)", "bud(s) contribute(s)"
+    (re.compile(r"(?i)\b((?:one|1|a|an|each|every|single)\s+(?:[a-z-]+\s+)?[a-z]+)\(e?s\)"), r"\1"),
+    (re.compile(r"([a-z])\((e?s)\)((?:\s+[\w-]+){0,6}?\s+)is\s?/\s?are\b"), r"\1\2\3are"),
+    (re.compile(
+        r"([a-z])\((e?s)\)((?:\s+[\w-]+){0,3}?\s+)(?<!\bof\s)(?<!\bthe\s)(?<!\ba\s)(?<!\band\s)(?<!\bor\s)"
+        r"(?<!\bin\s)(?<!\bwith\s)(?<!\bby\s)(?<!\bfor\s)(?<!\bto\s)([a-z]+)\(s\)"), r"\1\2\3\4"),
+    (re.compile(r"\band\s?/\s?or\b"), "and or"),
+    (re.compile(r"\b([Nn])ausea\s?/\s?vomiting\b"), r"\1ausea and vomiting"),
+    (re.compile(rf"(?i)\b(?:{_COMBINED_DRUGS})"), lambda m: re.sub(r"\s?/\s?", "-", m.group(0))),
+    (re.compile(r"\b(?!V/Q)([A-Za-z][\w-]*)\s?[/:]\s?([A-Za-z][\w-]*)(?= ratio\b)"), r"\1 to \2"),
+    (re.compile(r"(?<=[A-Z0-9+]):(?=(?!H\d)[A-Z][A-Za-z0-9]*\b(?!:))"), " to "),
+    (re.compile(r"(?<![*\d:.])(\d{1,3}):(\d{1,2})(?![\d:]|\s?[ap]\.?m)"), r"\1 to \2"),
+    (re.compile(r"(?<=[a-z0-9])\s?/\s?(minute|hour|day|week|month|year|second|dose)\b"), r" per \1"),
     (re.compile(r"\bq(annually|daily|weekly|monthly)\b"), r"\1"),
     # the bundle of His is named after Wilhelm His: "hiss"
     (re.compile(r"\b(bundle of |bundle of the )His\b"), r"\1Hiss"),
@@ -308,21 +465,25 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\b(?:aka|a\.k\.a\.?)(?=\s)"), "also known as"),
     (re.compile(r"(?<=[a-z])\((e?s)\)"), r"\1"),
     (re.compile(r"(?<![A-Za-z0-9])([35])'(?=[\s\-),.;:]|$)"), r"\1 prime"),
-    (re.compile(r"(?<![cm]m )(?<![cm]m)\bH2O\b"), "water"),
-    (re.compile(rf"(?<=[A-Za-z)]){_M}?\s/\s{_M}?(?=[A-Za-z(])"), lambda m: m.group(0).replace("/", "or")),
+    (re.compile(r"\bcm ?H2O\b"), "centimeters of water"),
+    (re.compile(r"\bmm ?H2O\b"), "millimeters of water"),
+    (re.compile(r"\bH2O\b"), "water"),
+    (re.compile(rf"(?<=[A-Za-z)]){_M}?\s/\s{_M}?(?=[A-Za-z(])"), _slash),
+    (re.compile(r"(?<=[A-Za-z0-9)])\s-\s(?=[A-Za-z0-9(])"), _dash),
+    (re.compile(r"\b1\s?-\s?(?=(?:specificity|sensitivity|β|α|beta\b|alpha\b|relative risk|RR\b|prevalence|[pq]\b))"), "1 minus "),
     # names of people and bacteria
     (re.compile(r"\b([A-Z])\. (?=[a-z]{4,})"), r"\1 "),
-    (re.compile(r"\bspp?\.(?=\s|$|[,;)])|\bspp\b"), "species"),
+    (re.compile(r"\bspp?\.(?=\s|$|[,;)?])|\bspp\b"), "species"),
     # anatomy and writing shorthand
-    (re.compile(r"(?<=[a-z]{4}) nn\.(?=\s|$|[,;)])"), " nerves"),
-    (re.compile(r"(?<=[a-z]{4}) n\.(?=\s|$|[,;)])"), " nerve"),
-    (re.compile(r"(?<=[a-z]{4}) aa\.(?=\s|$|[,;)])"), " arteries"),
-    (re.compile(r"(?<=[a-z]{4}) a\.(?=\s|$|[,;)])"), " artery"),
-    (re.compile(r"(?<=[a-z]{4}) vv\.(?=\s|$|[,;)])"), " veins"),
-    (re.compile(r"(?<=[a-z]{4}) v\.(?=\s|$|[,;)])"), " vein"),
-    (re.compile(r"(?<=[a-z]{4}) mm\.(?=\s|$|[,;)])"), " muscles"),
+    (re.compile(r"(?<=[a-z]{4}) nn\.(?=\s|$|[,;)])"), _anatomy("nerves")),
+    (re.compile(r"(?<=[a-z]{4}) n\.(?=\s|$|[,;)])"), _anatomy("nerve")),
+    (re.compile(r"(?<=[a-z]{4}) aa\.(?=\s|$|[,;)])"), _anatomy("arteries")),
+    (re.compile(r"(?<=[a-z]{4}) a\.(?=\s|$|[,;)])"), _anatomy("artery")),
+    (re.compile(r"(?<=[a-z]{4}) vv\.(?=\s|$|[,;)])"), _anatomy("veins")),
+    (re.compile(r"(?<=[a-z]{4}) v\.(?=\s|$|[,;)])"), _anatomy("vein")),
+    (re.compile(r"(?<=[a-z]{4}) mm\.(?=\s|$|[,;)])"), _anatomy("muscles")),
     (re.compile(r"\be\.g\.,?|\beg[.,:]"), "for example,"),
-    (re.compile(r"\bi\.e\.,?|\bie[.,:]"), "that is,"),
+    (re.compile(r"\bi\.e\.,?|\bie[.,:]|\bi\.e(?=\s)"), "that is,"),
     (re.compile(r"\b[Oo]sm\b"), "osmolality"),
     (re.compile(r"\betc\.(?=\s*[A-Z]|\s*$)"), "et cetera."),
     (re.compile(r"\betc\.?"), "et cetera"),
@@ -341,14 +502,28 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\bPo2\b"), "PO2"),
     (re.compile(r"\bs/p\b"), "status post"),
     (re.compile(r"\by/o\b"), "year old"),
-    (re.compile(r"\bN/V\b"), "nausea and vomiting"),
+    (re.compile(r"\b[Nn]/[Vv]\b"), "nausea and vomiting"),
     (re.compile(r"\bBx\b"), "biopsy"),
     (re.compile(r"\bAbs\b"), "antibodies"),
     (re.compile(r"\bLN(s?)\b"), r"lymph node\1"),
     (re.compile(r"\bw/o\b"), "without"),
     (re.compile(r"\bw/(?=\s|\w)"), "with "),
     (re.compile(r"\bU/S\b"), "ultrasound"),
-    (re.compile(r"\band/or\b"), "and or"),
+    (re.compile(r"\b([UPS]) [Oo]sm\b"), lambda m: {"U": "urine", "P": "plasma", "S": "serum"}[m.group(1)] + " osmolality"),
+    (re.compile(r"\bEW(?= nucle)"), "Edinger-Westphal"),
+    (re.compile(r"\bpulm\.?(?= (?:arter|vein|vasc|capill))"), "pulmonary"),
+    (re.compile(r"\banti-Sm\b"), "anti-Smith"),
+    (re.compile(r"\bSQ(?= (?!and\b|or\b|is\b|it\b|but\b|for\b|in\b|to\b|every\b|daily\b|once\b|twice\b)[a-z])"), "subcutaneous"),
+    (re.compile(r"\bSQ\b"), "subcutaneously"),
+    (re.compile(r"\bPOD(?=\s?#?\d)"), "postoperative day"),
+    (re.compile(r"\bAQP-?(?=\d)"), "aquaporin "),
+    (re.compile(r"\brT3\b"), "reverse T3"),
+    (re.compile(r"\^?\b99mTc\b"), "technetium 99m"),
+    (re.compile(r"(?<![A-Za-z\d])\^?(123|125|131)I\b"), r"iodine \1"),
+    (re.compile(r"\bkB(?= (?:elements?|sites?|binding))"), "kappa B"),
+    (re.compile(r"(?<=[a-z])-DH\b"), " dehydrogenase"),
+    (re.compile(r"\bHE-MAN\b"), "he-man"),
+    (re.compile(rf"(?<![A-Za-z0-9])({_alt(_SAY)})(?![A-Za-z0-9])"), lambda m: _SAY[m.group(1)]),
     (re.compile(r"\bHbA1c\b"), "hemoglobin A1c"),
     (re.compile(r"\bHb(?=[A-Z]{1,2}\d?\b)"), "hemoglobin "),
     (re.compile(r"\bHBsAg\b"), "hepatitis B surface antigen"),
@@ -371,8 +546,16 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\bsubQ\b"), "subcutaneous"),
     (re.compile(r"(?<=\d)\s?\^?(st|nd|rd|th)\b"), r"\1"),
     (re.compile(r"\bHgb\b|\bHb\b(?![A-Z-])"), "hemoglobin"),
+    (re.compile(r"\bt\((\d+);\s*(\d+)\)(?=\s+translocation)"), r"\1 \2"),
     (re.compile(r"\bt\((\d+);\s*(\d+)\)"), r"translocation \1 \2"),
     (re.compile(r"\bt ?1/2\b"), "half-life"),
+    # charges and counts, which are not "positive": NAD+, HPO4 2-, 65+ years, CD4+ count
+    (re.compile(r"\b(NADP?|FAD)\^?\+(?![A-Za-z0-9])"), r"\1 plus"),
+    (re.compile(r"\[A\^?-\]"), "A minus"),
+    (re.compile(r"(?<=\d)\^(\d)-(?![A-Za-z0-9])"), r" \1 minus"),
+    (re.compile(r"(?<!CD\d)(?<!CD\d\d)(?<=[A-Z]\d)\^-(?![A-Za-z0-9])"), " minus"),
+    (re.compile(r"\bCD([48])\^?\+(?=:| (?:T[- ]cell )?counts?\b| levels?\b| ratio\b)"), r"CD\1"),
+    (re.compile(r"(?<![A-Za-z\d.^])(\d+)\+(?=\s|$|[,.;:)])"), r"\1 plus"),
     # positive and negative signs after a marker: CD4+, Rh-, (+)
     (re.compile(r"\(\+\)"), " positive "),
     (re.compile(r"(?<=[A-Za-z0-9])\s?\^\+"), " positive"),
@@ -382,35 +565,72 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"(?<=[A-Z0-9][A-Za-z0-9])-(?=\s(?!or\b|and\b|to\b)|$|[,.;:)])"), " negative"),
     # units
     (re.compile(rf"\b({_alt(_AMOUNT)})/({_alt(_PER)})(?![A-Za-z])"), lambda m: f"{_AMOUNT[m.group(1)]} per {_PER[m.group(2)]}"),
-    (re.compile(rf"/\s?({_alt(_PER)})(?![A-Za-z])"), lambda m: f" per {_PER[m.group(1)]}"),
+    (re.compile(rf"/\s?({_alt(_PER)})(?![A-Za-z0-9])"), lambda m: f" per {_PER[m.group(1)]}"),
     (re.compile(r"\bmm ?Hg\b"), "millimeters of mercury"),
+    (re.compile(rf"(?<=\d)\s?({_alt(_AREA)})\^([23])(?![A-Za-z0-9])"),
+     lambda m: f" {'square' if m.group(2) == '2' else 'cubic'} {_AREA[m.group(1)]}"),
     (re.compile(rf"(?<=\d)\s?({_alt(_AFTER_NUMBER)})(?![A-Za-z0-9])"), lambda m: f" {_AFTER_NUMBER[m.group(1)]}"),
+    (re.compile(r"(?<=\d)-(cm|mm)\b(?!-)"), lambda m: "-" + _AREA[m.group(1)][:-1]),  # an 8-cm mass
+    (re.compile(rf"(?<![A-Za-z0-9/-]){_M}?({_alt(_ALONE)})(?![A-Za-z0-9/^])"), lambda m: m.group(0).replace(m.group(1), _ALONE[m.group(1)])),
     # numbers
-    (re.compile(r"(?<![\w/.])(\d{1,2})/(\d{1,2})(?![\w/])"), _fraction),
-    (re.compile(r"(?<=[A-Za-z]\d)/(?=\d\b)"), " or "),  # "BRCA1/2", "HSV1/2"
+    (re.compile(r"\b14-3-3\b"), "14 3 3"),
+    (re.compile(r"\b(\d),(\d)(?=-[A-Za-z])"), r"\1 \2"),  # 2,3-BPG, fructose-1,6-bisphosphate
+    (re.compile(r"(?<=[a-z]-)(\d)-(\d)(?=-[a-z])"), r"\1 \2"),
+    (re.compile(r"\b([CTLSV]\d{1,2})\s?[-–]\s?([CTLSV]\d{1,2})\b"), r"\1 to \2"),  # C5-T1, V1-V3
+    (re.compile(r"(?<=\d) 1/2\b"), " and a half"),
+    (re.compile(r"(?<![\w/.])(\d)/(\d)(?:th|rd|nd)s?\b"), _fraction),
+    (re.compile(r"(?<![\w/.])([1-6])/6(?![\w/])(?=[^.?!]{0,60}\bmurmur)"), r"\1 out of 6"),  # a 2/6 murmur
+    (re.compile(r"\b(CDK|CK|cytokeratin|HPV|HSV|HHV)(\s?)(\d+)/(\d+)\b"), r"\1\2\3 and \4"),
+    (re.compile(r"(?<![\w/.])(?<![A-Za-z]-)(\d{1,2})/(\d{1,2})(?![\w/])"), _fraction),
+    (re.compile(r"(?<=[A-Za-z]\d)/(?=\d\b)|(?<=[A-Za-z]-\d)/(?=\d\b)"), " or "),  # "BRCA1/2", "HIV-1/2"
+    (re.compile(r"\b(than|to|of|is|equals|below|above|from|at|about|between|score)\s-(?=\d)"), r"\1 negative "),
+    (re.compile(r"\(-(?=\d)"), "(negative "),
     (re.compile(r"(?<=\d)/(?=\d)"), " over "),
     (re.compile(r"(?<=\d)\s?%\s?-\s?(?=\d)"), " percent to "),
     (re.compile(r"(?<=\d)\s?-\s?(?=\d)"), " to "),
+    (re.compile(r"\b([Bb]etween \d+(?:\.\d+)?(?: percent)?) to (?=\d)"), r"\1 and "),
+    (re.compile(r"\b([A-Za-z])\^2(?![A-Za-z0-9])"), r"\1 squared"),
     (re.compile(r"(?<=\d)\s?%"), " percent"),
     (re.compile(r"(?<=\d)\^(?=\d)"), " to the "),
     (re.compile(r"(?:(?<=[\s(])|^)>\s?(?=[\d\w])"), "greater than "),
     (re.compile(r"(?:(?<=[\s(])|^)<\s?(?=[\d\w])"), "less than "),
     (re.compile(r"\s=\s"), " equals "),
-    (re.compile(r"(?<=[a-z])\s\+\s(?=[A-Za-z])"), " plus "),
+    (re.compile(r"(?<=[A-Za-z0-9)])\s\+\s(?=[A-Za-z0-9(])"), " plus "),
     (re.compile(r"(?<=[a-z])/(?=[a-z])"), " or "),
     (re.compile(r"\^"), " "),
 ]
-_SAID_TWICE = re.compile(r"\b([a-z]+) \(\1\)")
+_SAID_TWICE = re.compile(r"(?i)\b([\w-]+(?: [\w-]+){0,3}) \(\1\)")
+_GLUED_GREEK_AFTER = re.compile(r"(?<![a-z])(alpha|beta|gamma|delta|kappa|epsilon|lambda|sigma|omega)(?=[A-Z])")
+_GLUED_GREEK_BEFORE = re.compile(r"(?<=[A-Za-z])(?<![a-z]{2})(alpha|beta|gamma|delta|kappa|epsilon)(?![a-z])")
+_ONE_UNIT = re.compile(
+    r"(?<![\d.,/])\b1 ((?:square |cubic )?)(centimeter|millimeter|micrometer|nanometer|meter|milligram|microgram"
+    r"|kilogram|gram|nanogram|milliliter|deciliter|liter|millimole|week|year|hour|minute|second|day|month|pound"
+    r"|ounce|millisecond|millivolt)s\b"
+)
 _ACCENTS = re.compile(r"[̀-ͯ]")
 
 
+def _range(m: re.Match) -> str:
+    a, b = m.group(1), m.group(2)
+    if len(a) == 1 and len(b) == 1:  # "I-V" could be letters
+        return m.group(0)
+    return f"{_ONES[a]} to {_ONES[b]}"
+
+
 def _romans(text: str) -> str:
+    text = _SEVERAL_NERVES.sub("CNs", text)
+    text = _ROMAN_GLUED.sub(lambda m: f"{m.group(1)} {_ONES[m.group(2)]}", text)
+    text = _ROMAN_DRUG_CLASS.sub(r"one \1", text)
+    text = _ROMAN_RANGE.sub(_range, text)
     text = _ROMAN_LETTER.sub(lambda m: f"{(m.group(1) or '').upper()} {_ONES[m.group(2)]} {m.group(3).upper()}".strip(), text)
     text = _ROMAN_CLASS.sub(lambda m: f"{m.group(1)}{_ONES[m.group(2)]} {m.group(3)}", text)
     text = _ROMAN_ALWAYS.sub(lambda m: _ONES[m.group(1)], text)
     text = _ROMAN_AFTER.sub(lambda m: m.group(1) + _ONES[m.group(2)], text)
-    for _ in range(3):  # lists: "factors II, VII, IX and X"
+    text = _ROMAN_OUT_OF.sub(lambda m: m.group(1) + _ONES[m.group(2)], text)
+    text = _ROMAN_AFTER_V1.sub(lambda m: m.group(1) + "six", text)
+    for _ in range(3):  # lists: "factors II, VII, IX and X", "V, VI, VII and VIII"
         text = _ROMAN_LIST.sub(lambda m: m.group(1) + _ONES[m.group(2)], text)
+        text = _ROMAN_BEFORE.sub(lambda m: _ONES[m.group(1)], text)
     return text
 
 
@@ -430,6 +650,7 @@ def plain_speakable(text: str) -> str:
     if "°" in text or "º" in text:
         text = _DEGREE_OF.sub(lambda m: _ORDINAL[m.group(1)] + "-degree", text)
         text = _DEGREE.sub(lambda m: _RANK[m.group(1)], text)
+    text = re.sub(r"Α(?=[a-z])", "A", text)  # a Greek capital alpha typed for the A of "Alpha"
     for old, new in _CHARS.items():
         if old in text:
             text = text.replace(old, new)
@@ -441,11 +662,13 @@ def plain_speakable(text: str) -> str:
         text = pattern.sub(replacement, text)
     text = re.sub(r"↑\s*(?=in\b)", " an increase ", text)  # "characterized by ↑ in blood pressure"
     text = re.sub(r"↓\s*(?=in\b)", " a decrease ", text)
-    text = _SYMBOL.sub(lambda m: _WORDS[m.group(0)], text)
-    text = re.sub(r"\b(alpha|beta|gamma|delta|kappa|epsilon|lambda|sigma|omega)(?=[A-Z])", r"\1 ", text)  # NF-κB
+    text = _SYMBOL.sub(_symbol, text)
+    text = _GLUED_GREEK_AFTER.sub(r"\1 ", text)  # NF-kappaB
+    text = _GLUED_GREEK_BEFORE.sub(r" \1", text)  # IkappaB, FcepsilonR
     # the voice's dictionary has no accents: Sjögren, Behçet, café
     text = _ACCENTS.sub("", unicodedata.normalize("NFD", text))
     text = re.sub(r"[ \t]+", " ", text).strip()
+    text = _ONE_UNIT.sub(r"1 \1\2", text)  # "1 centimeter", not "1 centimeters"
     return _SAID_TWICE.sub(r"\1", text)
 
 

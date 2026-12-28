@@ -56,13 +56,18 @@ PREFER = {"use": "NOUN", "abuse": "NOUN", "discharge": "NOUN", "transplant": "NO
 # "the nucleus projects to", "volume overload", "the virus replicates", "reticulate body".
 FIXED = {"presents": "VERB", "increases": "DEFAULT", "decreases": "VERB", "affects": "VERB", "consists": "DEFAULT",
          "consist": "DEFAULT", "closer": "DEFAULT", "complement": "DEFAULT", "separates": "VERB",
-         "overflow": "NOUN", "objects": "DEFAULT", "object": "DEFAULT", "suspect": "VERB", "overload": "NOUN",
+         "overflow": "NOUN", "objects": "DEFAULT", "suspect": "VERB", "overload": "NOUN",
          "segments": "DEFAULT", "fragments": "DEFAULT", "replicate": "VERB", "replicates": "VERB",
          "subjects": "DEFAULT", "overuse": "NOUN", "misuse": "NOUN", "inserts": "DEFAULT", "initiate": "VERB",
          "initiates": "VERB", "transform": "DEFAULT", "implants": "NOUN", "defects": "DEFAULT",
          "defect": "DEFAULT", "reticulate": "ADJ", "produce": "DEFAULT", "progresses": "VERB",
          "contracts": "VERB", "associate": "VERB", "associates": "VERB", "degenerate": "VERB",
-         "convert": "DEFAULT", "converts": "DEFAULT"}
+         "convert": "DEFAULT", "converts": "DEFAULT", "moderate": "DEFAULT", "absent": "DEFAULT",
+         "contrast": "DEFAULT", "mouth": "DEFAULT", "opiate": "DEFAULT", "opiates": "DEFAULT", "deliberate": "ADJ",
+         "foliate": "ADJ", "coordinate": "VERB", "coordinates": "VERB", "degenerates": "VERB",
+         "approximates": "VERB", "suspects": "VERB", "excise": "VERB", "excises": "VERB", "permits": "VERB",
+         "winds": "VERB", "augment": "VERB", "diagnoses": "NOUN", "relapse": "DEFAULT", "articulate": "VERB",
+         "articulates": "VERB", "appropriate": "DEFAULT"}
 # Words that come before the noun of a pair: "a marked increase", "flat affect", "a cold compress"
 BEFORE_AMOUNT = frozenset("a an the this no any marked slight significant rapid sudden gradual progressive "
                           "compensatory resulting subsequent net greater smaller large small mild dramatic "
@@ -76,6 +81,14 @@ MOVES = frozenset("to into onto from through via across out down back away freel
 ALIVE = frozenset("attenuated vaccine vaccines birth births virus viruses organism organisms bacteria born cells "
                   "donor donors animal animals poultry oral".split())
 TEARS_OF_THE_EYE = frozenset("production formation secretion film duct ducts gland glands drop drops fluid sweat saliva".split())
+# Words that, anywhere in the sentence, show "tears" are the ones that are cried
+CRYING = frozenset("lacrimal nasolacrimal lacrimation saliva sweat mucus crying lysozyme lactoferrin secretions "
+                   "produced drainage drain drains path puncta punctum canaliculi".split())
+HELPERS = frozenset("do does did can may might will would should could".split())
+PRESENTS_HOW = frozenset("with as in during after later early earlier at clinically similarly acutely initially "
+                         "differently before within on and or if when".split())
+# What cannot follow a word-beginning as a word of its own: "nephro" + "pathy" is not nephropathy
+NOT_A_WORD = frozenset("pathy pathies lysis lyses plied psied".split())
 # Word beginnings that keep their sound when put in front of a known word ("hyper" + "calcemia").
 # Longest first, so "hyper" is tried before "hypo" has a chance at "hyperoxia".
 PREFIXES = sorted({
@@ -208,6 +221,8 @@ class G2P:
         self.letters = {c: self.golds[c] for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
         # Words that fell through to the spelling guess, and tokens said letter by letter:
         # kept for finding gaps in the lexicon
+        # the other words of the sentence being said, before and after the current word
+        self._around: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
         self.guessed: dict[str, str] = {}
         self.spelled: set[str] = set()
 
@@ -240,11 +255,17 @@ class G2P:
         nounish = prev in NOUN_BEFORE or nxt == "of"
         if lw in FIXED:
             return entry.get(FIXED[lw], entry["DEFAULT"])
+        earlier, later = self._around
         if lw in ("tear", "tears"):
-            eye = nxt in TEARS_OF_THE_EYE or prev in ("artificial", "crocodile", "lacrimal")
+            eye = (nxt in TEARS_OF_THE_EYE or prev in ("artificial", "crocodile", "lacrimal", "emotional", "reflex", "basal")
+                   or any(w in CRYING for w in earlier) or any(w in CRYING for w in later))
             return entry["DEFAULT"] if eye else entry.get("VERB", entry["DEFAULT"])
         if lw == "present":
             verb = prev not in BE and (nxt in ("with", "as") or verbish)
+            if not verb and prev not in BE and prev not in NOUN_BEFORE and (at_end or nxt in PRESENTS_HOW):
+                # "How does a patient with gout present?": the helper verb sits earlier in the sentence
+                helper = max((n for n, w in enumerate(earlier) if w in HELPERS), default=-1)
+                verb = helper >= 0 and not any(w in BE for w in earlier[helper + 1:])
             return entry.get("VERB" if verb else "DEFAULT")
         role = self._role(lw, prev, nxt, at_end)
         if role:
@@ -270,8 +291,29 @@ class G2P:
             return "NOUN" if prev in BEFORE_AMOUNT else "DEFAULT"
         if lw == "decrease":
             return "DEFAULT" if prev in BEFORE_AMOUNT else "VERB"
-        if lw == "diffuse":  # "diffuse rash", but "ions diffuse across"
-            return "DEFAULT" if told or nxt in MOVES else "ADJ"
+        if lw == "diffuse":  # "diffuse rash", "leads to diffuse edema", but "ions diffuse across"
+            return "DEFAULT" if nxt in MOVES or (told and (at_end or nxt in ("and", "or"))) else "ADJ"
+        if lw == "precipitates":  # "immune precipitates", but "cold precipitates an attack"
+            noun = prev in ("a", "the", "of", "these", "those", "as", "form", "forms", "forming", "white", "yellow",
+                            "insoluble", "protein", "immune", "crystalline", "with", "and")
+            return "DEFAULT" if noun else "VERB"
+        if lw in ("correlate", "correlates"):
+            return "NOUN" if prev in ("clinical", "anatomic", "anatomical", "pathologic", "structural", "a", "the") else "DEFAULT"
+        if lw == "object":
+            return "VERB" if prev in ("not", "to", "may", "can", "would", "does", "might", "will", "could", "should") else "DEFAULT"
+        if lw == "separate":  # "two separate lesions", but "which separate the lobes"
+            return "VERB" if told or prev in ("that", "which") or nxt in ("from", "into", "the", "during", "out") else "DEFAULT"
+        if lw == "alternate":
+            return "VERB" if nxt in ("between", "with") or (told and at_end) else "DEFAULT"
+        if lw == "approximate":
+            return "VERB" if told or prev in ("closely", "roughly") else "DEFAULT"
+        if lw == "ejaculate":
+            return "DEFAULT" if prev in ("to", "can", "cannot", "may", "not", "will") else "NOUN"
+        if lw == "content":  # "is content with", otherwise what something contains
+            happy = nxt == "with" and (prev in BE or prev in ("seem", "seems", "appear", "appears", "feel", "feels", "quite", "perfectly"))
+            return "DEFAULT" if happy else "NOUN"
+        if lw in ("aggregates", "duplicates"):
+            return "VERB" if told or prev in ("that", "which", "it") else "DEFAULT"
         if lw == "precipitate":
             return "DEFAULT" if prev in ("a", "the", "this", "white", "yellow", "insoluble") else "VERB"
         if lw == "progress":
@@ -292,9 +334,9 @@ class G2P:
         if lw == "extract":
             return "DEFAULT" if told else "NOUN"
         if lw in ("compress", "compresses"):
-            return "NOUN" if prev in ("warm", "cold", "hot", "ice", "or") else "DEFAULT"
+            return "NOUN" if prev in ("warm", "cold", "cool", "hot", "ice", "wet", "or") else "DEFAULT"
         if lw == "close":  # "close contact", but "the duct fails to close"
-            near = prev in BE or nxt in ("to", "together", "contact", "contacts", "personal", "friend", "friends", "relative", "relatives", "proximity", "monitoring", "observation", "range", "follow-up")
+            near = prev in BE or prev in ("in", "very", "too", "so", "extremely") or nxt in ("quarters", "relationship", "relationships", "association", "attention", "to", "together", "contact", "contacts", "personal", "friend", "friends", "relative", "relatives", "proximity", "monitoring", "observation", "range", "follow-up")
             return "DEFAULT" if near and not told else "VERB"
         if lw == "upset":
             return "NOUN" if prev in ("gi", "stomach", "gastrointestinal", "digestive", "an") else "DEFAULT"
@@ -388,7 +430,7 @@ class G2P:
         lower = word.lower()
         for prefix, sound in PREFIXES:
             rest = lower[len(prefix):]
-            if lower.startswith(prefix) and len(rest) >= 5:
+            if lower.startswith(prefix) and len(rest) >= 5 and rest not in NOT_A_WORD:
                 ps = self.word(rest) or (self.compound(rest) if len(rest) >= 8 else None)
                 if ps and PRIMARY in ps:
                     return sound + ps
@@ -429,7 +471,27 @@ class G2P:
             if tail:
                 return self._shorthand(tailed.group(1), ctx) + " " + tail
         if any(c.isupper() for c in word[1:]) and not _NAME.match(word):
-            return self._letters(word)
+            return self._mixed(word, ctx) or self._letters(word)
+        return None
+
+    def _mixed(self, word: str, ctx: tuple[str, str, bool]) -> str | None:
+        """Capitals inside a longer word. Cards write memory aids that way ("HYPERcalcemia",
+        "ENDomethacin", "cyTWOsol") and glue shorthand to words ("IkappaB", "ERpositive"):
+        those are said as words, not letter by letter. None for real shorthand (IgG, hCG, PaCO)."""
+        lower = word.lower()
+        if len(word) >= 5:
+            ps = self.word(lower, ctx) or self.compound(lower)
+            if ps:
+                return ps
+        # runs of capitals and of small letters, a capitalised word counting as one run
+        runs = re.findall(r"[A-Z][a-z]{2,}|[A-Z]+|[a-z]+", word)
+        words = [r for r in runs if not r.isupper()]
+        if words and all(len(r) > 2 and self.word(r.lower()) for r in words):
+            said = [self.spell(r) if r.isupper() else self.word(r.lower(), ctx) for r in runs]
+            return " ".join(s for s in said if s)
+        small = sum(c.islower() for c in word)
+        if len(word) >= 6 and small >= 4 and small >= len(word) - small and re.search(r"[aeiouy]", lower):
+            return self._guess(lower)
         return None
 
     def sound(self, text: str, glued: bool, ctx: tuple[str, str, bool], future_vowel: bool | None) -> str:
@@ -445,7 +507,7 @@ class G2P:
             return self._s(self.sound(word[:-2], glued, ctx, future_vowel)) or ""
         # the little words whose sound depends on what follows
         # (but the "a" of C3a or factor Xa is the letter, not the little word)
-        if not glued and (word == "a" or (word == "A" and not prev and nxt and nxt.islower())):
+        if not glued and (word == "a" or (word == "A" and not prev and nxt and nxt.islower() and nxt not in ("minus", "plus"))):
             return "ɐ"
         if lower == "an" and word != "AN":
             return "ɐn"
@@ -482,6 +544,15 @@ class G2P:
         words = [(i, t.lower()) for i, (t, k) in enumerate(zip(tokens, kinds)) if k == "word"]
         before = {i: words[n - 1][1] if n else "" for n, (i, _) in enumerate(words)}
         after = {i: words[n + 1][1] if n + 1 < len(words) else "" for n, (i, _) in enumerate(words)}
+        # the words of each sentence, for the few words whose sound depends on more than a neighbour
+        sentence, sentences, place = 0, [[]], {}
+        for i, (t, k) in enumerate(zip(tokens, kinds)):
+            if k == "other" and t in ".?!()":
+                sentence += 1
+                sentences.append([])
+            elif k == "word":
+                place[i] = (sentence, len(sentences[sentence]))
+                sentences[sentence].append(t.lower())
 
         out = [""] * len(tokens)
         future_vowel: bool | None = None  # whether the next sound is a vowel; None at a pause
@@ -517,6 +588,8 @@ class G2P:
                         or (after_ == "-" and i + 2 < len(tokens) and kinds[i + 2] == "word" and len(tokens[i + 2]) == 1)
                         or (before_ == "(" and after_ == ")" and i >= 2 and kinds[i - 2] in ("word", "number"))
                     )
+                sentence, n = place[i]
+                self._around = (tuple(sentences[sentence][:n]), tuple(sentences[sentence][n + 1:]))
                 ps = self.sound(token, glued, (prev, after[i], at_end), future_vowel)
             # words and numbers written together ("CD4", "B12") are still separate sounds
             if i + 1 < len(tokens) and kinds[i + 1] in ("word", "number"):

@@ -9,7 +9,7 @@ using the AnKing Step deck, and it works with any deck.
 - **Natural voice, on your Mac.** Uses the open Kokoro voice model (28 English voices,
   American and British). Nothing is sent anywhere; there is nothing to pay.
 - **Says medical text the way a physician would.** `t(9;22)` is "translocation 9 22",
-  `↑ Ca2+` is "increased calcium", `CN VII` is "CN seven", `mEq/L` is "milliequivalents per liter".
+  `↑ Ca2+` is "increased calcium", `CN VII` is "cranial nerve seven", `mEq/L` is "milliequivalents per liter".
 - **Medical pronunciation dictionary.** Every word is looked up before it is spoken. About
   3,300 terms, drug names, organisms and eponyms from the AnKing Step deck were added on top of
   a general English dictionary, so *difficile*, *ceftriaxone* and *Sjogren* come out right.

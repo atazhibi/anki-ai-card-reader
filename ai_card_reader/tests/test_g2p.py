@@ -124,6 +124,51 @@ class Roles(unittest.TestCase):
         self.says("A stimulator of tears, sweat and saliva", "tears,", "tˈɪɹz")
         self.says("Unvaccinated close contacts", "close", "klˈOs")
 
+    def test_roles_told_from_the_sentence(self):
+        self.says("How does gout present", "present", "pɹizˈɛnt")
+        self.says("Symptoms may be present at birth", "present", "pɹˈɛzᵊnt")
+        self.says("Urea rises (ADH present)", "present)", "pɹˈɛzᵊnt)")
+        self.says("This leads to diffuse edema", "diffuse", "dəfjˈus")
+        self.says("Esophageal tears follow vomiting", "tears", "tˈɛɹz")
+        self.says("Tears are produced in the lacrimal gland", "Tears", "tˈɪɹz")
+        self.says("Treat moderate pain", "moderate", "mˈɑdəɹət")
+        self.says("Shared by people in close relationships", "close", "klˈOs")
+        self.says("Injuries that separate midface from skull", "separate", "sˈɛpəɹˌAt")
+        self.says("Two separate lesions", "separate", "sˈɛpəɹət")
+        self.says("What are the clinical correlates", "correlates", "kˈɔɹələts")
+        self.says("The patient does not object", "object", "əbʤˈɛkt")
+        self.says("Stress precipitates an attack", "precipitates", "pɹisˈɪpətˌAts")
+
+
+class Reviewed(unittest.TestCase):
+    """Words corrected when every word on the cards' fronts was reviewed."""
+
+    def test_stress_and_vowels(self):
+        for word, sound in (
+            ("nephropathy", "nəfɹˈɑpəθi"), ("axillary", "ˈæksəlˌɛɹi"), ("lipase", "lˈIpˌAs"), ("trisomy", "tɹˈIsOmi"),
+            ("patent", "pˈAtᵊnt"), ("aqueous", "ˈAkwiəs"), ("villi", "vˈɪlI"), ("ribosomal", "ɹˌIbəsˈOmᵊl"),
+            ("sclerosing", "skləɹˈOsɪŋ"), ("molluscum", "məlˈʌskəm"), ("multiforme", "mˌʌltifˈɔɹmi"),
+            ("hypothermia", "hˌIpOθˈɜɹmiə"), ("chancre", "ʃˈæŋkəɹ"), ("bruit", "bɹˈui"), ("prion", "pɹˈiˌɑn"),
+            ("thrombolysis", "θɹɑmbˈɑləsɪs"), ("biopsied", "bˈIɑpsid"), ("metatarsals", "mˌɛɾətˈɑɹsᵊlz"),
+        ):
+            self.assertEqual(g.phonemes(word), sound, word)
+        self.assertEqual(g.phonemes("torsades de pointes"), "tɔɹsˈɑd də pwˈænt")
+
+    def test_word_beginnings_are_not_glued_to_endings(self):
+        self.assertIsNone(g.compound("gastropathy" + "x"))
+        self.assertEqual(g.phonemes("vasogenic"), "vˌAzOʤˈɛnɪk")
+
+    def test_abbreviations_said_as_words(self):
+        for word, sound in (("HOCM", "hˈOkəm"), ("FENa", "fˈinɑ"), ("SCFE", "skˈɪfi"), ("PIPs", "pˈɪps"),
+                            ("TURP", "tˈɜɹp"), ("VBAC", "vˈibæk"), ("SNPs", "snˈɪps"), ("MAD", "mˈæd")):
+            self.assertEqual(g.phonemes(word), sound, word)
+
+    def test_capitals_inside_a_word(self):
+        self.assertEqual(g.phonemes("HYPERcalcemia"), g.phonemes("hypercalcemia"))
+        self.assertEqual(g.phonemes("CagA"), "kˈæɡ ˈA")
+        self.assertEqual(g.phonemes("IgG"), "ˌIʤˌiʤˈi")
+        self.assertEqual(g.phonemes("A minus"), "ˈA mˈInəs")
+
 
 if __name__ == "__main__":
     unittest.main()
