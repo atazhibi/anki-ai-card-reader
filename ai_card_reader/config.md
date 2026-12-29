@@ -29,4 +29,4 @@ AnkiMobile can't run add-ons, so this computer makes one small audio file per ca
 - `phone_auto_new`: how many upcoming new cards to prepare along with them.
 - `phone_notetypes`, `phone_tts_was_on`: kept by the add-on so "Turn off" can undo its template changes.
 
-The reading speed is built into the files (the phone has no speed setting for card audio), so after changing `speed` or the voice, files are remade the next time their cards are prepared. On this Mac the add-on keeps the files quiet while it reads the cards itself. Cards that reveal their answers one at a time get a question file only, so the phone never gives the answers away.
+The reading speed is built into the files (the phone has no speed setting for card audio), so after changing `speed` or the voice, files are remade the next time their cards are prepared. On this computer the add-on keeps the files quiet while it reads the cards itself. Cards that reveal their answers one at a time get a question file only, so the phone never gives the answers away.
