@@ -53,6 +53,7 @@ from .pipeline import Lines, Pipeline, Settings
 
 ADDON = __name__.split(".")[0]
 FOLDER = os.path.join(os.path.dirname(__file__), "user_files")
+HERE = "this Mac" if sys.platform == "darwin" else "this computer"  # for messages
 
 pipeline = Pipeline(FOLDER)
 workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai_card_reader")
@@ -629,11 +630,11 @@ def install_local_voice(then: Callable[[], None] | None = None) -> None:
     if pipeline.local.installed():
         tooltip("The voice is already installed.")
         return
-    if sys.platform != "darwin":
-        showInfo("StepSpeak's voice runs on Macs only for now, so it can't read cards on this computer yet.")
+    if not local_tts.supported():
+        showInfo("StepSpeak's voice runs on Mac and Linux only for now, so it can't read cards on this computer yet.")
         return
     if not askUser(
-        "Install the voice for StepSpeak?\n\nIt runs on this Mac, costs nothing and works offline. "
+        f"Install the voice for StepSpeak?\n\nIt runs on {HERE}, costs nothing and works offline. "
         "The download is about 500 MB and takes a few minutes; you can keep studying meanwhile."
     ):
         return
@@ -656,7 +657,7 @@ def install_local_voice(then: Callable[[], None] | None = None) -> None:
 
 def offer_local_voice(c: dict[str, Any]) -> None:
     """Once, on a Mac where the voice isn't installed yet: offers to install it."""
-    if c.get("local_offered") or sys.platform != "darwin" or pipeline.local.installed():
+    if c.get("local_offered") or not local_tts.supported() or pipeline.local.installed():
         return
     if mw.col is None:  # no profile open yet; asked again when one opens
         return

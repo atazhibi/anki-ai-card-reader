@@ -14,6 +14,8 @@ import sys
 
 def main() -> None:
     model_dir = sys.argv[1]
+    for stream in (sys.stdin, sys.stdout):  # Windows would otherwise use its own character set
+        stream.reconfigure(encoding="utf-8")
     replies = sys.stdout
     sys.stdout = sys.stderr  # anything a library prints must not land among the replies
 

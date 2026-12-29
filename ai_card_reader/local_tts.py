@@ -81,12 +81,30 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
+SUPPORTED = ("darwin", "linux")  # the systems the voice has been run and tested on
+
+
+def supported() -> bool:
+    return sys.platform.startswith(SUPPORTED)
+
+
+def venv_python(venv: str) -> str:
+    if sys.platform == "win32":
+        return os.path.join(venv, "Scripts", "python.exe")
+    return os.path.join(venv, "bin", "python")
+
+
+def _quiet() -> dict:
+    """On Windows a console window would otherwise open for every helper program."""
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
+
+
 class Engine:
     def __init__(self, folder: str, threads: int = 0, name: str = "worker") -> None:
         self.folder = folder
         self.threads = threads  # processor threads the voice may use; 0 leaves it to the voice
         self.name = name
-        self.python = os.path.join(folder, "venv", "bin", "python")
+        self.python = venv_python(os.path.join(folder, "venv"))
         self.model_dir = os.path.join(folder, "model")
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
@@ -146,6 +164,7 @@ class Engine:
                     encoding="utf-8",
                     env=_clean_env(),
                     cwd=self.folder,
+                    **_quiet(),
                 )
         except OSError as e:
             self._proc = None
@@ -203,22 +222,33 @@ class Engine:
 
 
 def find_python() -> str | None:
-    """A Python 3.10 to 3.13 on this Mac to build the voice's environment from."""
+    """A Python 3.10 to 3.13 on this computer to build the voice's environment from: the one
+    that came with Anki if there is one, else one the user has installed."""
     home = os.path.expanduser("~")
-    candidates = (
-        sorted(glob.glob(os.path.join(home, "Library/Application Support/AnkiProgramFiles/python/*/bin/python3")), reverse=True)
-        + [os.path.join(sys.base_prefix, "bin", "python3")]
-        + ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
-        + [os.path.join(home, d, "bin", "python3") for d in ("miniforge3", "miniconda3", "anaconda3")]
-        + [shutil.which("python3") or "", "/usr/bin/python3"]
-    )
+    if sys.platform == "win32":
+        anki = os.path.join(os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local")), "AnkiProgramFiles")
+        candidates = (
+            sorted(glob.glob(os.path.join(anki, "python", "*", "python.exe")), reverse=True)
+            + [os.path.join(sys.base_prefix, "python.exe")]
+            + sorted(glob.glob(os.path.join(home, "AppData", "Local", "Programs", "Python", "Python3*", "python.exe")), reverse=True)
+            + [shutil.which("python") or "", shutil.which("python3") or ""]
+        )
+    else:
+        programs = "Library/Application Support/AnkiProgramFiles" if sys.platform == "darwin" else ".local/share/AnkiProgramFiles"
+        candidates = (
+            sorted(glob.glob(os.path.join(home, programs, "python", "*", "bin", "python3")), reverse=True)
+            + [os.path.join(sys.base_prefix, "bin", "python3")]
+            + ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+            + [os.path.join(home, d, "bin", "python3") for d in ("miniforge3", "miniconda3", "anaconda3")]
+            + [shutil.which("python3") or "", "/usr/bin/python3"]
+        )
     for path in candidates:
         if not path or not os.path.exists(path):
             continue
         try:
             out = subprocess.run(
                 [path, "-c", "import sys, venv; print(sys.version_info[0], sys.version_info[1])"],
-                capture_output=True, text=True, timeout=20, env=_clean_env(),
+                capture_output=True, text=True, timeout=20, env=_clean_env(), **_quiet(),
             )
             major, minor = (int(n) for n in out.stdout.split())
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -238,7 +268,10 @@ def install(folder: str, say: Callable[[str], None] = print) -> None:
     if not os.path.exists(engine.python):
         python = find_python()
         if python is None:
-            raise LocalError("The local voice needs Python 3.10 to 3.13 on this Mac, and none was found. Install it from python.org.")
+            raise LocalError(
+                "The local voice needs Python 3.10 to 3.13 (with its venv module) on this computer, and none was "
+                "found. Install it from python.org" + (", or with: sudo apt install python3-venv." if sys.platform == "linux" else ".")
+            )
         say("Creating the voice's Python environment…")
         _run([python, "-m", "venv", os.path.join(folder, "venv")])
     say("Installing the voice software…")

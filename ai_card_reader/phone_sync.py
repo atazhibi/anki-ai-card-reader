@@ -32,7 +32,7 @@ from aqt.qt import (
     QVBoxLayout,
     qconnect,
 )
-from .main import askUser, showInfo, tooltip
+from .main import HERE, askUser, showInfo, tooltip
 
 from . import local_tts, main, phone
 from .local_tts import LocalError
@@ -153,7 +153,7 @@ def turn_on() -> None:
     names = "\n".join(f"   • {nt['name']}" for nt in notetypes)
     if not askUser(
         "Read cards aloud on your iPhone and iPad too?\n\n"
-        "This Mac makes a small audio file for each card and Anki's normal sync carries the files to your "
+        f"{HERE[0].upper() + HERE[1:]} makes a small audio file for each card and Anki's normal sync carries the files to your "
         "other devices. To play them, one hidden line is added at the end of the card templates of:\n\n"
         f"{names}\n\n"
         "The templates' own robotic text-to-speech is switched off so cards aren't read twice. "
@@ -176,7 +176,7 @@ def turn_on() -> None:
     refresh()
     showInfo(
         "Phone audio is on.\n\nThe cards due in the next few days are being prepared in the background now, "
-        "and again each time Anki opens. Cards you hear on this Mac are added as you go. "
+        f"and again each time Anki opens. Cards you hear on {HERE} are added as you go. "
         "For a whole deck use Tools > StepSpeak > iPhone and iPad > Prepare more cards.\n\n"
         "\"Phone audio\" in the bar at the top of Anki shows the progress and tells you when to sync."
     )
@@ -367,7 +367,7 @@ def job_finished(done: Job) -> None:
             tooltip(f"Phone audio was already up to date for all {done.done:,} cards.")
     else:
         tooltip(
-            f"Phone audio is ready: {done.made:,} new files. Sync this Mac, then sync on your phone.",
+            f"Phone audio is ready: {done.made:,} new files. Sync {HERE}, then sync on your phone.",
             period=7000,
         )
 
@@ -499,7 +499,7 @@ def remove_unneeded_audio() -> None:
             what.append(f"• {len(gone):,} files made for the phone, of {cards:,} suspended "
                         f"card{'s' if cards != 1 else ''} ({size / 1e6:.1f} MB)")
         if old:
-            what.append(f"• {len(old):,} readings stored on this Mac that no card uses any more: earlier versions "
+            what.append(f"• {len(old):,} readings stored on {HERE} that no card uses any more: earlier versions "
                         f"of a reading, and readings of suspended cards ({old_size / 1e6:.1f} MB)")
         if not askUser(
             "This audio is no longer needed:\n\n" + "\n".join(what) + "\n\nDelete it? It is deleted for good"
@@ -624,7 +624,7 @@ def prepare_dialog() -> None:
         how_long = f"{minutes / 60:.1f} hours" if minutes >= 90 else f"{max(1, round(minutes))} minutes"
         megabytes = len(items) * 0.05
         if not askUser(
-            f"Prepare phone audio for {len(items):,} cards?\n\nThe voice makes them on this Mac while you keep studying.\n\n"
+            f"Prepare phone audio for {len(items):,} cards?\n\nThe voice makes them on {HERE} while you keep studying.\n\n"
             f"At most about {how_long} and {megabytes:,.0f} MB (less if some were done before).",
             title="StepSpeak",
         ):
@@ -705,11 +705,11 @@ def state() -> tuple[str, str]:
         return (f"preparing {100 * job.done // max(1, total)}%",
                 f"Making audio: {job.done:,} of {total:,} cards done")
     if media_syncing:
-        return "syncing", "Syncing the audio from this Mac…"
+        return "syncing", f"Syncing the audio from {HERE}…"
     if waiting:
         files = "1 new audio file is" if waiting == 1 else f"{waiting:,} new audio files are"
-        return "ready to sync", f"Ready to sync: {files} waiting on this Mac."
-    return "up to date", "Up to date: nothing is waiting to sync from this Mac."
+        return "ready to sync", f"Ready to sync: {files} waiting on {HERE}."
+    return "up to date", f"Up to date: nothing is waiting to sync from {HERE}."
 
 
 def time_left() -> str:
@@ -749,7 +749,7 @@ class Progress(QDialog):
         self.coverage.setWordWrap(True)
         layout.addWidget(self.coverage)
         row = QHBoxLayout()
-        self.sync_button = QPushButton("Sync this Mac now")
+        self.sync_button = QPushButton(f"Sync {HERE} now")
         self.stop_button = QPushButton("Stop")
         more = QPushButton("Prepare more cards…")
         close = QPushButton("Close")
@@ -795,9 +795,9 @@ class Progress(QDialog):
         made = now if busy else done
         synced = later if busy and not waiting else now if (waiting or media_syncing) else done
         phone_step = later if synced != done else now
-        self.steps[0].setText(f"{made}  1. Make the audio on this Mac" + ("  (in progress)" if busy else ""))
+        self.steps[0].setText(f"{made}  1. Make the audio on {HERE}" + ("  (in progress)" if busy else ""))
         self.steps[1].setText(
-            f"{synced}  2. Sync this Mac"
+            f"{synced}  2. Sync {HERE}"
             + ("  (syncing now…)" if media_syncing else f"  ({waiting:,} new file{'' if waiting == 1 else 's'} waiting)" if waiting else "  (nothing waiting)")
         )
         self.steps[2].setText(

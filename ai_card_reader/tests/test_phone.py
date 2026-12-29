@@ -44,8 +44,17 @@ class TemplateLines(unittest.TestCase):
         self.assertFalse(phone.FILE.match("_acr_notes.m4a"))
 
 
+def can_encode():
+    from ai_card_reader import encode
+    return encode.can_encode(encode.find_ffmpeg())
+
+
+NEEDS_ENCODER = unittest.skipUnless(can_encode(), "no audio encoder on this computer (it comes with the voice)")
+
+
 class OpenFiles(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir("/dev/fd"), "open files can't be counted on this system")
+    @NEEDS_ENCODER
     def test_the_records_file_is_closed_after_every_use(self):
         import shutil, subprocess, tempfile
         folder = tempfile.mkdtemp()
@@ -73,6 +82,7 @@ class SuspendedCards(unittest.TestCase):
         self.assertEqual(phone.not_needed(names, {22}), names[:2])
         self.assertEqual(phone.not_needed(names, {1, 22}), [])
 
+    @NEEDS_ENCODER
     def test_their_audio_is_deleted_and_shared_readings_stay(self):
         import shutil, subprocess, tempfile
         folder = tempfile.mkdtemp()
@@ -143,6 +153,7 @@ class SuspendedCards(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    @NEEDS_ENCODER
     def test_older_files_learn_which_reading_they_came_from(self):
         import shutil, tempfile
         folder = tempfile.mkdtemp()
