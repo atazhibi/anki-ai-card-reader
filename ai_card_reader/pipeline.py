@@ -118,6 +118,14 @@ _RESOUNDED6 = (
 )
 
 
+# Words ending in an "eye" sound whose ending was often swallowed (coli, villi, tetani), and
+# the letter A read as the word "a" ("the a wave", "A band"): "r7".
+_RESOUNDED7 = re.compile(
+    r"(?i:\b(?:aegypti|bancrofti|borborygmi|burgdorferi|cerebelli|coccobacilli|coli|cryptococci|deerfly|dorsi|enterococci|equi|loci|malayi|mansoni|microti|"
+    r"microvilli|nucleoli|palatini|peritonei|pili|tetani|tophi|tori|veli|villi|westermani)\b)|\ba (?:waves?|and v)\b|\bA (?:bands?|fibers?|site)\b"
+)
+
+
 _STORED = re.compile(r"^[0-9a-f]{64}\.(?:m4a|wav)$")
 
 
@@ -198,6 +206,8 @@ class Pipeline:
             made += "+r5"
         if any(p.search(spoken) for p in _RESOUNDED6):
             made += "+r6"
+        if _RESOUNDED7.search(spoken):
+            made += "+r7"
         h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 

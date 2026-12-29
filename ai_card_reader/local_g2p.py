@@ -207,6 +207,17 @@ def _grow(d: dict) -> dict:
     return {**e, **d}
 
 
+A_WAVE_AFTER = frozenset("the tall prominent absent giant cannon large no and".split())
+
+
+def _clear_ending(ps: str) -> str:
+    """A last "eye" sound gets its stress mark (fungi, coli, villi): the voice learned such words
+    with the mark, and without it the ending is often swallowed."""
+    if ps.endswith("I") and len(ps) > 3 and " " not in ps and ps[-2] not in "ˌˈ" and sum(c in VOWELS for c in ps) >= 2:
+        return ps[:-1] + "ˌI"
+    return ps
+
+
 class G2P:
     def __init__(self, lexicon_dir: str, fallback: Callable[[str], str] | None = None, british: bool = False) -> None:
         self.british = british
@@ -494,6 +505,15 @@ class G2P:
             return self._guess(lower)
         return None
 
+    def _letter_a(self, word: str, prev: str | None, nxt: str | None) -> bool:
+        """Whether a lone "a" names something: "the a wave" of the venous pulse, "A band", "A site"."""
+        later = self._around[1]
+        if word == "a":
+            if nxt in ("and", "or") and len(later) > 2 and later[1] in ("v", "c", "x") and later[2] in ("wave", "waves"):
+                return True  # "a and v waves"
+            return nxt in ("wave", "waves") and (prev or "").lower() in A_WAVE_AFTER
+        return nxt in ("band", "bands", "fiber", "fibers") or (nxt == "site" and len(later) == 1)
+
     def sound(self, text: str, glued: bool, ctx: tuple[str, str, bool], future_vowel: bool | None) -> str:
         """Phonemes of one run of letters. `glued` means it touches a digit, as "CD" in CD4."""
         word = unicodedata.normalize("NFKC", text).replace("’", "'")
@@ -508,6 +528,8 @@ class G2P:
         # the little words whose sound depends on what follows
         # (but the "a" of C3a or factor Xa is the letter, not the little word)
         if not glued and (word == "a" or (word == "A" and not prev and nxt and nxt.islower() and nxt not in ("minus", "plus"))):
+            if self._letter_a(word, prev, nxt):
+                return self.spell("A")
             return "ɐ"
         if lower == "an" and word != "AN":
             return "ɐn"
@@ -590,7 +612,7 @@ class G2P:
                     )
                 sentence, n = place[i]
                 self._around = (tuple(sentences[sentence][:n]), tuple(sentences[sentence][n + 1:]))
-                ps = self.sound(token, glued, (prev, after[i], at_end), future_vowel)
+                ps = _clear_ending(self.sound(token, glued, (prev, after[i], at_end), future_vowel))
             # words and numbers written together ("CD4", "B12") are still separate sounds
             if i + 1 < len(tokens) and kinds[i + 1] in ("word", "number"):
                 ps += " "

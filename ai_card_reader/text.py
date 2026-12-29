@@ -10,6 +10,7 @@ answer can never leak into the question audio.
 from __future__ import annotations
 
 import html
+import difflib
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -371,7 +372,9 @@ def _sum(m: re.Match) -> bool:
         return False  # "HTN / MI / stroke" is a list
     symbol = re.compile(r"[A-Z][A-Za-z0-9]{0,5}$|\d+$")
     if symbol.match(a.strip(CLOSE)) and symbol.match(b.strip(OPEN).rstrip(".,;?)")):
-        return True
+        # "= MCL / LCL tear" names two things
+        follows = right[1] if len(right) > 1 else ""
+        return not ("/" in m.group(0) and re.fullmatch(r"(?!times|minus|plus|over|where)[a-z]{3,}", follows))
     shared = {w.strip(".,;?()").lower() for w in left[-3:]} & {w.strip(".,;?()").lower() for w in right[:3]}
     return bool(shared - {"", "of", "the", "a", "and", "or", "in"})
 
@@ -585,6 +588,7 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"(?<=[A-Za-z]\d)/(?=\d\b)|(?<=[A-Za-z]-\d)/(?=\d\b)"), " or "),  # "BRCA1/2", "HIV-1/2"
     (re.compile(r"\b(than|to|of|is|equals|below|above|from|at|about|between|score)\s-(?=\d)"), r"\1 negative "),
     (re.compile(r"\(-(?=\d)"), "(negative "),
+    (re.compile(r"(?<=\d) / (?=(?:< ?|less than )?\d+ (?:mmHg|millimeters of mercury)\b)"), " over "),  # a blood pressure
     (re.compile(r"(?<=\d)/(?=\d)"), " over "),
     (re.compile(r"(?<=\d)\s?%\s?-\s?(?=\d)"), " percent to "),
     (re.compile(r"(?<=\d)\s?-\s?(?=\d)"), " to "),
@@ -595,7 +599,7 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"(?:(?<=[\s(])|^)>\s?(?=[\d\w])"), "greater than "),
     (re.compile(r"(?:(?<=[\s(])|^)<\s?(?=[\d\w])"), "less than "),
     (re.compile(r"\s=\s"), " equals "),
-    (re.compile(r"(?<=[A-Za-z0-9)])\s\+\s(?=[A-Za-z0-9(])"), " plus "),
+    (re.compile(r"(?<=[A-Za-z0-9)\]*])\s\+\s(?=[A-Za-z0-9(\[↑↓])"), " plus "),
     (re.compile(r"(?<=[a-z])/(?=[a-z])"), " or "),
     (re.compile(r"\^"), " "),
 ]
@@ -644,9 +648,100 @@ _DEGREE_OF = re.compile(rf"(?<![\d.])([123])[°º](?={_M}?\s*{_M}?(?:AV\b|heart 
 _DEGREE = re.compile(rf"(?<![\d.])([123])[°º](?={_M}?\s+{_M}?(?!of\b|angle|[CF]\b)[A-Za-z])")
 
 
+_TOKEN = re.compile(r"\w+|[^\w\s]")
+
+
+def _marks_onto(plain: str, marked: str) -> str:
+    """Puts the hidden-answer marks of `marked` into `plain`, the same text worded without them.
+    A sign or unit that touches a mark is then read as it would be anywhere else."""
+    bare = marked.replace(OPEN, "").replace(CLOSE, "")
+    old, new = list(_TOKEN.finditer(bare)), list(_TOKEN.finditer(plain))
+    if not old or not new:
+        return marked
+    words, now = [t.group(0) for t in old], [t.group(0) for t in new]
+    steps = [(0, len(words), 0, len(now))] if words == now else [
+        step[1:] for step in difflib.SequenceMatcher(None, words, now, autojunk=False).get_opcodes()
+    ]
+    starts, ends = [t.start() for t in old], [t.end() for t in old]
+
+    def same_letters(i1: int, i2: int, j1: int, j2: int) -> bool:
+        return "".join(words[i1:i2]) == "".join(now[j1:j2])  # only the spacing changed: "beta1", "beta 1"
+
+    def letter(count: int, j1: int, j2: int, closing: bool) -> int:
+        """Where in `plain` the count-th letter of the words j1..j2 is."""
+        for k in new[j1:j2]:
+            size = k.end() - k.start()
+            if count < size or (closing and count == size):
+                return k.start() + count
+            count -= size
+        return new[j2 - 1].end()
+
+    def opens(at: int) -> int:
+        """Before the word that follows the mark (or inside it, for part of a word)."""
+        t = next((k for k, end in enumerate(ends) if end > at), None)
+        if t is None:
+            return len(plain)
+        inside = max(0, at - starts[t])
+        for i1, i2, j1, j2 in steps:
+            if i1 == i2 == t and not inside and j1 < j2:  # words added right at the mark belong to the answer
+                return new[j1].start()
+            if i1 <= t < i2:
+                if words[i1:i2] == now[j1:j2]:
+                    return new[j1 + t - i1].start() + inside
+                if same_letters(i1, i2, j1, j2):
+                    return letter(sum(map(len, words[i1:t])) + inside, j1, j2, False)
+                return new[j1].start() if j1 < len(new) else len(plain)
+        return len(plain)
+
+    def closes(at: int) -> int:
+        """After the word before the mark."""
+        t = next((k for k in range(len(old) - 1, -1, -1) if starts[k] < at), None)
+        if t is None:
+            return 0
+        whole = at >= ends[t]
+        place = 0
+        for i1, i2, j1, j2 in steps:
+            if i1 <= t < i2:
+                if words[i1:i2] == now[j1:j2]:
+                    k = new[j1 + t - i1]
+                    place = k.end() if whole else k.start() + at - starts[t]
+                elif same_letters(i1, i2, j1, j2):
+                    place = letter(sum(map(len, words[i1:t])) + at - starts[t], j1, j2, True)
+                else:
+                    place = new[j2 - 1].end() if j2 else 0
+            elif i1 == i2 == t + 1 and whole and j1 < j2:
+                place = new[j2 - 1].end()
+        return place
+
+    out, done, at = [], 0, 0
+    for ch in marked:
+        if ch in (OPEN, CLOSE):
+            here = min(len(plain), max(done, opens(at) if ch == OPEN else closes(at)))
+            out += [plain[done:here], ch]
+            done = here
+        else:
+            at += 1
+    result = "".join(out) + plain[done:]
+    # "a(n) [answer]": the article shouldn't give the hidden word away
+    was = [re.search(r"\b[Aa] ?\"? ?$", marked[: m.start()]) for m in re.finditer(re.escape(OPEN), marked)]
+    places = [m.start() for m in re.finditer(re.escape(OPEN), result)]
+    if len(was) == len(places):
+        for plain_a, start in reversed(list(zip(was, places))):
+            article = re.search(r"\b([Aa])n( ?\"? ?)$", result[:start])
+            if plain_a and article:
+                result = result[: article.start()] + article.group(1) + article.group(2) + result[start:]
+    return result if marks_match(marked, result) else marked
+
+
 def plain_speakable(text: str) -> str:
-    """Says symbols, units and shorthand in words.
-    Hidden-answer marks are left exactly where they are."""
+    """Says symbols, units and shorthand in words. Hidden-answer marks stay around the same words."""
+    marked = _speakable(text)
+    if OPEN not in text:
+        return marked
+    return _marks_onto(_speakable(text.replace(OPEN, "").replace(CLOSE, "")), marked)
+
+
+def _speakable(text: str) -> str:
     if "°" in text or "º" in text:
         text = _DEGREE_OF.sub(lambda m: _ORDINAL[m.group(1)] + "-degree", text)
         text = _DEGREE.sub(lambda m: _RANK[m.group(1)], text)

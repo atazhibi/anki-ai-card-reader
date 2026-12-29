@@ -146,7 +146,7 @@ class Reviewed(unittest.TestCase):
     def test_stress_and_vowels(self):
         for word, sound in (
             ("nephropathy", "nəfɹˈɑpəθi"), ("axillary", "ˈæksəlˌɛɹi"), ("lipase", "lˈIpˌAs"), ("trisomy", "tɹˈIsOmi"),
-            ("patent", "pˈAtᵊnt"), ("aqueous", "ˈAkwiəs"), ("villi", "vˈɪlI"), ("ribosomal", "ɹˌIbəsˈOmᵊl"),
+            ("patent", "pˈAtᵊnt"), ("aqueous", "ˈAkwiəs"), ("villi", "vˈɪlˌI"), ("ribosomal", "ɹˌIbəsˈOmᵊl"),
             ("sclerosing", "skləɹˈOsɪŋ"), ("molluscum", "məlˈʌskəm"), ("multiforme", "mˌʌltifˈɔɹmi"),
             ("hypothermia", "hˌIpOθˈɜɹmiə"), ("chancre", "ʃˈæŋkəɹ"), ("bruit", "bɹˈui"), ("prion", "pɹˈiˌɑn"),
             ("thrombolysis", "θɹɑmbˈɑləsɪs"), ("biopsied", "bˈIɑpsid"), ("metatarsals", "mˌɛɾətˈɑɹsᵊlz"),
@@ -162,6 +162,19 @@ class Reviewed(unittest.TestCase):
         for word, sound in (("HOCM", "hˈOkəm"), ("FENa", "fˈinɑ"), ("SCFE", "skˈɪfi"), ("PIPs", "pˈɪps"),
                             ("TURP", "tˈɜɹp"), ("VBAC", "vˈibæk"), ("SNPs", "snˈɪps"), ("MAD", "mˈæd")):
             self.assertEqual(g.phonemes(word), sound, word)
+
+    def test_a_final_eye_sound_keeps_its_stress_mark(self):
+        for word, sound in (("coli", "kˈOlˌI"), ("tetani", "tˈɛtənˌI"), ("loci", "lˈOsˌI"), ("fungi", "fˈʌnʤˌI"),
+                            ("supply", "səplˈI"), ("hi", "hˈI"), ("Golgi", "ɡˈOlʤi")):
+            self.assertEqual(g.phonemes(word), sound, word)
+
+    def test_the_letter_a(self):
+        self.assertEqual(g.phonemes("The a wave of the venous pulse").split()[1], "ˈA")
+        self.assertEqual(g.phonemes("the a and v waves").split()[1], "ˈA")
+        self.assertEqual(g.phonemes("A band").split()[0], "ˈA")
+        self.assertEqual(g.phonemes("A site"), "ˈA sˈIt")
+        self.assertEqual(g.phonemes("A wave of depolarization").split()[0], "ɐ")
+        self.assertEqual(g.phonemes("It is a wave").split()[2], "ɐ")
 
     def test_capitals_inside_a_word(self):
         self.assertEqual(g.phonemes("HYPERcalcemia"), g.phonemes("hypercalcemia"))

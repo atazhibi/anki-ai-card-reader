@@ -249,5 +249,36 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(T.html_to_text("See www.example.org for more"), "See for more")
 
 
+class SignsInsideHiddenAnswers(unittest.TestCase):
+    """A sign or unit is read the same whether or not a hidden answer starts or ends beside it."""
+
+    def say(self, note, n=1):
+        marked = T.html_to_text(T.mark_cloze(note, n))
+        return (T.question_text(T.plain_speakable(marked)), T.answer_text(T.plain_speakable(T.whole_words(marked)), False))
+
+    def test_greater_and_less_than(self):
+        self.assertEqual(self.say("Screen women {{c1::&gt; 65}} years old"), ("Screen women blank years old", "greater than 65"))
+        self.assertEqual(self.say("PSA {{c1::&lt;4}} ng/mL is normal")[1], "less than 4")
+        self.assertEqual(self.say("{{c1::>50}} years")[1], "greater than 50")
+        self.assertEqual(self.say("Fever {{c1::>}} 38 C"), ("Fever blank 38 C", "greater than"))
+        self.assertEqual(self.say("Fever > {{c1::38}} C"), ("Fever greater than blank C", "38"))
+
+    def test_other_signs_and_units(self):
+        self.assertEqual(self.say("sodium is {{c1::136 - 146}} mEq/L"), ("sodium is blank milliequivalents per liter", "136 to 146"))
+        self.assertEqual(self.say("sodium is {{c1::136}} - {{c1::146}} mEq/L")[0], "sodium is blank to blank milliequivalents per liter")
+        self.assertEqual(self.say("there is {{c1::~ 15}} g/dL")[1], "about 15")
+        self.assertEqual(self.say("size is {{c1::15}} mm")[0], "size is blank millimeters")
+        self.assertEqual(self.say("{{c1::CD8+}} T cells")[1], "CD8 positive")
+        self.assertEqual(self.say("CN {{c1::IX}} and X exit"), ("cranial nerves blank and ten exit", "nine"))
+        self.assertEqual(self.say("pressure is {{c1::120 / 80 mmHg}}")[1], "120 over 80 millimeters of mercury")
+
+    def test_marks_stay_on_the_same_words(self):
+        self.assertEqual(self.say("{{c1::↓}} platelets. {{c1::↑}} PT. {{c1::↑}} PTT"), ("blank platelets. blank PT. blank PTT", "decreased. increased"))
+        self.assertEqual(self.say("blocks β{{c1::1}} receptors")[0], "blocks beta blank receptors")
+        self.assertEqual(self.say("{{c1::micro}}albuminuria"), ("blank albuminuria", "microalbuminuria"))
+        self.assertEqual(self.say("acts as a(n) {{c1::osmotic}} laxative"), ("acts as a blank laxative", "osmotic"))
+        self.assertEqual(self.say("Blow to the knee = {{c1::MCL / LCL}} tear")[1], "MCL or LCL")
+
+
 if __name__ == "__main__":
     unittest.main()
