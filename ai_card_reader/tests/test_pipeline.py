@@ -89,6 +89,11 @@ class PipelineTest(unittest.TestCase):
         self.p.set_user_word("imatinib", None)
         self.assertEqual(self.p.user_words(), {})
 
+    def test_readings_ending_in_oh_are_made_again(self):
+        from ai_card_reader import pipeline as P
+        for spoken, again in (("No", True), ("vertigo", True), ("blood type O", True), ("No.", False), ("Yes", False), ("sodium", False)):
+            self.assertEqual(bool(P._RESOUNDED8.search(spoken)), again, spoken)
+
     def test_trim(self):
         for i in range(30):
             self.p.read(S, Lines(question=f"Card number {i} " + "word " * 5), "question")

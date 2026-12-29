@@ -127,7 +127,7 @@ def check_lines() -> None:
     changed, tts_off = add_lines(notetypes)
     if changed:
         main.change(phone_tts_was_on=sorted(set(c.get("phone_tts_was_on", [])) | set(tts_off)))
-        tooltip("AI Card Reader put the phone audio line back into your card templates.")
+        tooltip("StepSpeak put the phone audio line back into your card templates.")
 
 
 def reset_screens() -> None:
@@ -147,7 +147,7 @@ def turn_on() -> None:
         return
     s = main.settings(c)
     if not main.can_speak(s):
-        showInfo("Install the voice first: Tools > AI Card Reader > Install the voice.")
+        showInfo("Install the voice first: Tools > StepSpeak > Install the voice.")
         return
     speed = phones.speed_built_in(main.reading_speed())
     names = "\n".join(f"   • {nt['name']}" for nt in notetypes)
@@ -161,7 +161,7 @@ def turn_on() -> None:
         f"The files are made at your current speed ({speed:g}x). "
         + ("" if phones.ffmpeg else "(ffmpeg isn't installed, so they can't be sped up: run 'brew install ffmpeg' for that.) ")
         + "A card that has no file yet is simply silent on the phone.",
-        title="AI Card Reader",
+        title="StepSpeak",
     ):
         return
     back_up_templates(notetypes)
@@ -177,7 +177,7 @@ def turn_on() -> None:
     showInfo(
         "Phone audio is on.\n\nThe cards due in the next few days are being prepared in the background now, "
         "and again each time Anki opens. Cards you hear on this Mac are added as you go. "
-        "For a whole deck use Tools > AI Card Reader > iPhone and iPad > Prepare more cards.\n\n"
+        "For a whole deck use Tools > StepSpeak > iPhone and iPad > Prepare more cards.\n\n"
         "\"Phone audio\" in the bar at the top of Anki shows the progress and tells you when to sync."
     )
     auto_prepare(force=True)
@@ -189,7 +189,7 @@ def turn_off() -> None:
     if not askUser(
         "Turn phone audio off?\n\nThe audio line is removed from your card templates and their own "
         "text-to-speech is switched back on where it was on before.",
-        title="AI Card Reader",
+        title="StepSpeak",
     ):
         return
     stop_job()
@@ -200,7 +200,7 @@ def turn_off() -> None:
     if names and askUser(
         f"Also delete the {len(names):,} audio files made for the phone?\n\n"
         "They go to Anki's media trash and are removed from your other devices at the next sync.",
-        title="AI Card Reader",
+        title="StepSpeak",
         defaultno=True,
     ):
         mw.col.media.trash_files(names)
@@ -253,7 +253,7 @@ class Job:
             for thread in threads:
                 thread.join()
         except Exception:
-            self.error = self.error or "Preparing stopped unexpectedly (see Tools > AI Card Reader > Show error log)."
+            self.error = self.error or "Preparing stopped unexpectedly (see Tools > StepSpeak > Show error log)."
             main.note_problem("preparing phone audio")
         finally:
             main.pipeline.stop_extra_voices()  # frees about 2 GB of memory
@@ -279,7 +279,7 @@ class Job:
                     return
                 self._card(engine, *item)
         except Exception:
-            self.error = self.error or "Preparing stopped unexpectedly (see Tools > AI Card Reader > Show error log)."
+            self.error = self.error or "Preparing stopped unexpectedly (see Tools > StepSpeak > Show error log)."
             main.note_problem("preparing phone audio")
 
     def _card(self, engine: Any, card_id: int, lines: Lines) -> None:
@@ -325,7 +325,7 @@ class Job:
         if first_file and self.quiet:
             mw.taskman.run_on_main(main.safely(lambda: tooltip(
                 "Preparing audio for your iPhone and iPad in the background. "
-                "Progress is in the top bar and in Tools > AI Card Reader > iPhone and iPad.", period=6000)))
+                "Progress is in the top bar and in Tools > StepSpeak > iPhone and iPad.", period=6000)))
         if urgent_ready and self.made:
             mw.taskman.run_on_main(main.safely(lambda: tooltip(
                 "Audio for today's cards is ready. You can sync now; the rest keeps going in the background.",
@@ -353,7 +353,7 @@ def job_finished(done: Job) -> None:
             mw.col.media.trash_files(done.stale)
             phones.forget(done.stale)
         except Exception as e:
-            print("AI Card Reader: couldn't remove old phone files:", repr(e))
+            print("StepSpeak: couldn't remove old phone files:", repr(e))
     refresh()
     if done.error:
         if not done.quiet:
@@ -435,7 +435,7 @@ def auto_prepare(force: bool = False) -> None:
     try:
         ids, urgent = find_in_order(None, days, int(c.get("phone_auto_new", 100)))
     except Exception as e:
-        print("AI Card Reader: couldn't look up the cards due soon:", repr(e))
+        print("StepSpeak: couldn't look up the cards due soon:", repr(e))
         return
     if not ids:
         return
@@ -446,7 +446,7 @@ def auto_prepare(force: bool = False) -> None:
             start_job(items, quiet=True, urgent=sum(1 for card_id, _ in items if card_id in first))
 
     QueryOp(parent=mw, op=lambda col: collect(col, ids, c), success=main.safely(begin)).failure(
-        lambda e: print("AI Card Reader: couldn't read the cards due soon:", repr(e))
+        lambda e: print("StepSpeak: couldn't read the cards due soon:", repr(e))
     ).run_in_background()
 
 
@@ -505,7 +505,7 @@ def remove_unneeded_audio() -> None:
             "This audio is no longer needed:\n\n" + "\n".join(what) + "\n\nDelete it? It is deleted for good"
             + (", and the next sync removes the phone files from your phone too" if gone else "")
             + ".\n\nIf you unsuspend a card later, its audio is made again.",
-            title="AI Card Reader",
+            title="StepSpeak",
             defaultno=True,
         ):
             return
@@ -541,7 +541,7 @@ def export_as_heard(card_id: int, side: str, reading: str) -> None:
             if phones.export(reading, media_dir, phone.file_name(card_id, side), speed):
                 file_made()
         except Exception as e:
-            print("AI Card Reader: couldn't make the phone file:", repr(e))
+            print("StepSpeak: couldn't make the phone file:", repr(e))
 
     main.workers.submit(run)
 
@@ -558,7 +558,7 @@ def prepare_dialog() -> None:
         showInfo("Turn phone audio on first (the item above this one).")
         return
     if not main.can_speak(s):
-        showInfo("Install the voice first: Tools > AI Card Reader > Install the voice.")
+        showInfo("Install the voice first: Tools > StepSpeak > Install the voice.")
         return
     if running() and not job.quiet:
         showInfo("Cards are already being prepared. Stop that first, or wait for it to finish.")
@@ -626,7 +626,7 @@ def prepare_dialog() -> None:
         if not askUser(
             f"Prepare phone audio for {len(items):,} cards?\n\nThe voice makes them on this Mac while you keep studying.\n\n"
             f"At most about {how_long} and {megabytes:,.0f} MB (less if some were done before).",
-            title="AI Card Reader",
+            title="StepSpeak",
         ):
             return
         stop_job()
@@ -790,7 +790,7 @@ class Progress(QDialog):
             words = ", ".join(x for x in (today, f"{job.made:,} new files so far", f"at most {left}" if left else "") if x)
             self.detail.setText(words[:1].upper() + words[1:] + ". You can keep studying while this runs.")
         else:
-            self.detail.setText("" if on else "Turn it on in Tools > AI Card Reader > iPhone and iPad.")
+            self.detail.setText("" if on else "Turn it on in Tools > StepSpeak > iPhone and iPad.")
         done, now, later = "✓", "➤", "○"
         made = now if busy else done
         synced = later if busy and not waiting else now if (waiting or media_syncing) else done
@@ -890,7 +890,7 @@ def on_profile_open() -> None:
     try:
         check_lines()
     except Exception as e:
-        print("AI Card Reader: couldn't check the card templates:", repr(e))
+        print("StepSpeak: couldn't check the card templates:", repr(e))
     refresh()
     audio_dir = main.pipeline.audio_dir
     QTimer.singleShot(12000, main.safely(lambda: main.workers.submit(phones.note_sources, audio_dir)))
@@ -902,7 +902,7 @@ def after_sync() -> None:
     try:
         check_lines()
     except Exception as e:
-        print("AI Card Reader: couldn't check the card templates:", repr(e))
+        print("StepSpeak: couldn't check the card templates:", repr(e))
     auto_prepare()
 
 
@@ -922,7 +922,7 @@ def add_toolbar_link(links: list[str], toolbar: Any) -> None:
     if is_on():
         links.append(toolbar.create_link(
             TOOLBAR_ID, toolbar_label(), main.safely(show_progress),
-            tip="Audio for your iPhone and iPad (AI Card Reader). Click for details.", id=TOOLBAR_ID))
+            tip="Audio for your iPhone and iPad (StepSpeak). Click for details.", id=TOOLBAR_ID))
 
 
 def update_toolbar() -> None:

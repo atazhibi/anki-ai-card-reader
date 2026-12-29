@@ -128,7 +128,7 @@ class Engine:
         if self._proc is not None and self._proc.poll() is None:
             return
         if not self.installed():
-            raise LocalError("The voice isn't installed yet: Tools > AI Card Reader > Install the voice.")
+            raise LocalError("The voice isn't installed yet: Tools > StepSpeak > Install the voice.")
         worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_worker.py")
         try:
             with open(self._log_path(), "w") as log:
@@ -144,7 +144,7 @@ class Engine:
                 )
         except OSError as e:
             self._proc = None
-            raise LocalError(f"Couldn't start the local voice ({e}). Reinstall it from Tools > AI Card Reader.") from e
+            raise LocalError(f"Couldn't start the local voice ({e}). Reinstall it from Tools > StepSpeak.") from e
         self._exchange(None, timeout=120)  # the first start loads a 300 MB model
 
     def _stop_locked(self) -> None:

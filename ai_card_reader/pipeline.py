@@ -126,6 +126,11 @@ _RESOUNDED7 = re.compile(
 )
 
 
+# Readings that end in an "oh" sound with no full stop after it ("No", "vertigo", "ratio"): the
+# voice clipped the last sound. They are now closed like a sentence when made: "r8".
+_RESOUNDED8 = re.compile(r"(?i)(?:\b\w*(?:[^aeiouw\W]o|[aeiu]o|ow|oe|eau)|\bO)[\s*\"')\]]*$")
+
+
 _STORED = re.compile(r"^[0-9a-f]{64}\.(?:m4a|wav)$")
 
 
@@ -144,7 +149,7 @@ class Pipeline:
         # Bulk work (phone audio) runs on extra voices so reviewing never waits behind it
         self._extra: list[local_tts.Engine] = []
         self._reviewing = 0
-        # The user's own fixes for the local voice: word -> how to say it (Tools > AI Card Reader)
+        # The user's own fixes for the local voice: word -> how to say it (Tools > StepSpeak)
         self._words_path = os.path.join(folder, "pronunciations.json")
         self._words: dict[str, str] = {}
         self._words_read = -1.0
@@ -208,6 +213,8 @@ class Pipeline:
             made += "+r6"
         if _RESOUNDED7.search(spoken):
             made += "+r7"
+        if _RESOUNDED8.search(spoken):
+            made += "+r8"
         h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 

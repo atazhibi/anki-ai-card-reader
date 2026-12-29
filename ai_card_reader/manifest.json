@@ -1,6 +1,6 @@
 {
     "package": "ai_card_reader",
-    "name": "AI Card Reader",
+    "name": "StepSpeak: AnKing Step Deck Reader",
     "human_version": "2.1.2",
     "min_point_version": 231000,
     "conflicts": []

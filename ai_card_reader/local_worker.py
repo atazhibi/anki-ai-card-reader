@@ -55,8 +55,12 @@ def main() -> None:
         ("hydrogen" as "hydrage", a third longer than it should be): the voice was trained on
         sentences. Such audio is far from the usual length for its number of sounds, so it is
         made again with (or without) a closing period, and the more ordinary one is kept."""
-        samples, rate = kokoro.create(sounds, voice=voice, speed=speed, lang=lang, is_phonemes=True)
         body = sounds.strip().rstrip(".!?…")
+        if body and body == sounds.strip() and body[-1] in local_g2p.VOWELS:
+            # An answer that ends in a vowel ("No", "vertigo") is cut short unless it closes like
+            # a sentence: without the period the last sound comes out clipped ("nuh").
+            sounds = body + "."
+        samples, rate = kokoro.create(sounds, voice=voice, speed=speed, lang=lang, is_phonemes=True)
         count = sum(1 for ch in body if ch.isalpha() or ch in "ᵊᵻ")
         if not body or count > 40 or any(ch in body for ch in ",.;:!?()—…"):
             return samples, rate

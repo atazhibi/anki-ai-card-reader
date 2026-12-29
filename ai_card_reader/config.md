@@ -1,7 +1,7 @@
-**AI Card Reader** reads cards aloud during review with a natural voice that runs on this Mac (free, offline, no account), and can put the readings on your iPhone and iPad. Most of this is easier to change in **Tools > AI Card Reader**.
+**StepSpeak** reads cards aloud during review with a natural voice that runs on this Mac (free, offline, no account), and can put the readings on your iPhone and iPad. Most of this is easier to change in **Tools > StepSpeak**.
 
-- `enabled`: master switch. Also Tools > AI Card Reader, or `toggle_shortcut` during review.
-- `local_voice`: the voice, such as `af_heart` (American female), `am_michael` (American male) or `bm_george` (British male). All 28 are in Tools > AI Card Reader > Voice.
+- `enabled`: master switch. Also Tools > StepSpeak, or `toggle_shortcut` during review.
+- `local_voice`: the voice, such as `af_heart` (American female), `am_michael` (American male) or `bm_george` (British male). All 28 are in Tools > StepSpeak > Voice.
 - `speed`: playback speed, 0.5 to 3 (also in the Tools menu). The stored audio is reused at any speed.
 - `read_question` / `read_answer`: which sides are read automatically.
 - `answer_whole_sentence`: on cloze cards, `false` reads just the hidden answer; `true` reads the full sentence with the answer filled in.
@@ -18,9 +18,9 @@ Anki's own replay key (R) replays the reading; 5 pauses it.
 
 ## Pronunciation
 
-The voice looks each word up before saying it: first in `lexicon/medical.json` (about 3,300 terms, drug names, organisms and eponyms from the AnKing Step deck), then in a general English dictionary, and only guesses from the spelling when a word is in neither. If you hear a word said wrong, use **Tools > AI Card Reader > Fix a pronunciation…**: type the word and how it should sound (plain syllables such as `diff iss ill ee`), listen, and save. Your fixes are kept in `user_files/pronunciations.json` and survive add-on updates. Audio already made for cards that contain the word is made again the next time they are read or prepared for the phone.
+The voice looks each word up before saying it: first in `lexicon/medical.json` (about 3,300 terms, drug names, organisms and eponyms from the AnKing Step deck), then in a general English dictionary, and only guesses from the spelling when a word is in neither. If you hear a word said wrong, use **Tools > StepSpeak > Fix a pronunciation…**: type the word and how it should sound (plain syllables such as `diff iss ill ee`), listen, and save. Your fixes are kept in `user_files/pronunciations.json` and survive add-on updates. Audio already made for cards that contain the word is made again the next time they are read or prepared for the phone.
 
-## iPhone and iPad (Tools > AI Card Reader > iPhone and iPad)
+## iPhone and iPad (Tools > StepSpeak > iPhone and iPad)
 
 AnkiMobile can't run add-ons, so this Mac makes one small audio file per card side, named after the card (`_acr_<card id>_q.m4a`), and Anki's normal sync carries them over. A hidden line at the end of your card templates plays them. **Show progress…** says how far along it is and when to sync.
 

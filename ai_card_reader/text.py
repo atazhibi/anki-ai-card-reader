@@ -446,6 +446,7 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\s*:-?\)"), ""),
     (re.compile(r":\s*=\s*(?=\d)"), ": "),
     (re.compile(r"(?<=\s)>>(?=\s)"), "much greater than"),
+    (re.compile(r"\bNO(?=!)"), "No"),  # an emphatic no, not nitric oxide
     (re.compile(r"≥\s?(\d+) of\b"), r"at least \1 of"),
     (re.compile(r"(?i)\b(conver(?:sion|ts?|ted|ting) (?:of )?[^.;→]{1,80}?)\s*→\s*"), r"\1 to "),
     # "which strain(s) ... is/are", "one week(s)", "bud(s) contribute(s)"

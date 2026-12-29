@@ -272,6 +272,10 @@ class SignsInsideHiddenAnswers(unittest.TestCase):
         self.assertEqual(self.say("CN {{c1::IX}} and X exit"), ("cranial nerves blank and ten exit", "nine"))
         self.assertEqual(self.say("pressure is {{c1::120 / 80 mmHg}}")[1], "120 over 80 millimeters of mercury")
 
+    def test_an_emphatic_no_is_not_nitric_oxide(self):
+        self.assertEqual(T.plain_speakable("NO! It does not"), "No! It does not")
+        self.assertEqual(T.plain_speakable("NO synthase makes NO"), "NO synthase makes NO")
+
     def test_marks_stay_on_the_same_words(self):
         self.assertEqual(self.say("{{c1::↓}} platelets. {{c1::↑}} PT. {{c1::↑}} PTT"), ("blank platelets. blank PT. blank PTT", "decreased. increased"))
         self.assertEqual(self.say("blocks β{{c1::1}} receptors")[0], "blocks beta blank receptors")

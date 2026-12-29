@@ -72,8 +72,8 @@ def note_problem(where: str) -> None:
             f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}  {where}\n{details}")
     except OSError:
         pass
-    print("AI Card Reader:", where, details)
-    message = "AI Card Reader ran into a problem and carried on. Details: Tools > AI Card Reader > Show error log."
+    print("StepSpeak:", where, details)
+    message = "StepSpeak ran into a problem and carried on. Details: Tools > StepSpeak > Show error log."
     if message != last_error[0] or time.time() - last_error[1] > 600:
         last_error = (message, time.time())
         try:
@@ -102,7 +102,7 @@ def show_error_log() -> None:
             text = f.read()[-6000:]
     except OSError:
         text = ""
-    showText(text or "No problems have been recorded.", title="AI Card Reader: error log", copyBtn=True)
+    showText(text or "No problems have been recorded.", title="StepSpeak: error log", copyBtn=True)
 
 
 # Work already asked for, so a prefetched side isn't requested twice
@@ -190,7 +190,7 @@ def work(s: Settings, lines: Lines, side: str) -> str | None:
 
 def report(error: BaseException) -> None:
     global last_error
-    message = str(error) if isinstance(error, LocalError) else f"AI Card Reader: {error!r}"
+    message = str(error) if isinstance(error, LocalError) else f"StepSpeak: {error!r}"
     if message == last_error[0] and time.time() - last_error[1] < 600:
         return  # don't repeat the same message on every card
     last_error = (message, time.time())
@@ -211,7 +211,7 @@ def say(card: Card, side: str, replace: bool = False, then: Callable[[], None] |
     if not can_speak(s):
         if not voice_missing_told:
             voice_missing_told = True
-            tooltip("The voice isn't installed yet: Tools > AI Card Reader > Install the voice.", period=7000)
+            tooltip("The voice isn't installed yet: Tools > StepSpeak > Install the voice.", period=7000)
         return
     lines = lines_for(card, c)
     if lines is None:
@@ -271,7 +271,7 @@ def prepare_upcoming(showing: Card, c: dict[str, Any]) -> None:
             if card.id != showing.id:
                 prepare(card, sides, c)
     except Exception as e:  # the queue is only a hint; never let it disturb a review
-        print("AI Card Reader: couldn't look ahead:", repr(e))
+        print("StepSpeak: couldn't look ahead:", repr(e))
 
 
 # Review screen
@@ -494,7 +494,7 @@ def play_tags(tags: list) -> None:
         elif mw.state == "review" and can_speak(settings(config())):
             tags = [tag for tag in tags if not is_card_reading(tag)]
     except Exception as e:
-        print("AI Card Reader: couldn't filter the card's audio:", repr(e))
+        print("StepSpeak: couldn't filter the card's audio:", repr(e))
     anki_play_tags(tags)
 
 
@@ -547,7 +547,7 @@ def apply_speed(speed: float) -> None:
                 player.set_property("speed", speed)
                 speed_changed = speed != 1.0
     except Exception as e:
-        print("AI Card Reader: couldn't set the speed:", repr(e))
+        print("StepSpeak: couldn't set the speed:", repr(e))
 
 
 # A reading starts and ends right at its first and last sound. Anki's player opens the sound
@@ -574,7 +574,7 @@ def apply_quiet(on: bool, speed: float) -> None:
                 player.set_property("af", wanted)
                 quiet_added = on
     except Exception as e:
-        print("AI Card Reader: couldn't pad the reading:", repr(e))
+        print("StepSpeak: couldn't pad the reading:", repr(e))
 
 
 def set_speed(tag: Any) -> None:
@@ -630,10 +630,10 @@ def install_local_voice(then: Callable[[], None] | None = None) -> None:
         tooltip("The voice is already installed.")
         return
     if sys.platform != "darwin":
-        showInfo("AI Card Reader's voice runs on Macs only for now, so it can't read cards on this computer yet.")
+        showInfo("StepSpeak's voice runs on Macs only for now, so it can't read cards on this computer yet.")
         return
     if not askUser(
-        "Install the voice for AI Card Reader?\n\nIt runs on this Mac, costs nothing and works offline. "
+        "Install the voice for StepSpeak?\n\nIt runs on this Mac, costs nothing and works offline. "
         "The download is about 500 MB and takes a few minutes; you can keep studying meanwhile."
     ):
         return
@@ -667,7 +667,7 @@ def offer_local_voice(c: dict[str, Any]) -> None:
 def test_voice() -> None:
     s = settings(config())
     if not can_speak(s):
-        showInfo("Install the voice first: Tools > AI Card Reader > Install the voice.")
+        showInfo("Install the voice first: Tools > StepSpeak > Install the voice.")
         return
 
     def run() -> tuple[str, str | None]:
@@ -693,7 +693,7 @@ def fix_pronunciation() -> None:
     """Lets the user teach the voice a word it says wrong."""
     s = settings(config())
     if not can_speak(s):
-        showInfo("Install the voice first: Tools > AI Card Reader > Install the voice.")
+        showInfo("Install the voice first: Tools > StepSpeak > Install the voice.")
         return
     dialog = QDialog(mw)
     dialog.setWindowTitle("Fix a pronunciation")
@@ -806,7 +806,7 @@ def add(menu_: QMenu, label: str, run: Callable[[], None], checkable: bool = Fal
     return action
 
 
-menu = QMenu("AI Card Reader", mw)
+menu = QMenu("StepSpeak", mw)
 toggle_action = QAction("Read cards aloud", menu)
 toggle_action.setCheckable(True)
 qconnect(toggle_action.triggered, safely(set_enabled))

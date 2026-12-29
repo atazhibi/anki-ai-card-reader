@@ -1,4 +1,4 @@
-# AI Card Reader for Anki
+# StepSpeak for Anki
 
 Reads your cards aloud during review in a natural, human-sounding voice that runs on your own
 Mac. It is free, works offline, and needs no account or API key. Built for medical students
@@ -42,7 +42,7 @@ keep studying). After that, start a review: cards are read aloud.
 
 ## Use
 
-Everything is under **Tools > AI Card Reader**:
+Everything is under **Tools > StepSpeak**:
 
 | Item | What it does |
 | --- | --- |
@@ -57,13 +57,13 @@ During review: `R` replays, `X` reads the Extra field, `5` pauses.
 
 ### iPhone and iPad
 
-Choose *Tools > AI Card Reader > iPhone and iPad > Read cards on iPhone and iPad too*. The add-on
+Choose *Tools > StepSpeak > iPhone and iPad > Read cards on iPhone and iPad too*. The add-on
 adds one hidden line to the end of your card templates (a backup is saved first, and "Turn off"
 removes it again), switches off the templates' own text-to-speech so cards aren't read twice, and
 starts preparing the cards due in the next few days, today's cards first. When "Phone audio" in
 Anki's top bar says "sync now", sync the Mac, then sync the phone.
 
-If something goes wrong, *Tools > AI Card Reader > Show error log* has the details.
+If something goes wrong, *Tools > StepSpeak > Show error log* has the details.
 
 ## How it works
 
