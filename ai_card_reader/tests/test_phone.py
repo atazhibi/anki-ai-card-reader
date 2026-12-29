@@ -117,6 +117,9 @@ class SuspendedCards(unittest.TestCase):
         return audio, stored
 
     def test_a_replaced_reading_is_dropped_unless_shared(self):
+        from ai_card_reader import encode
+        if not encode.find_ffmpeg():
+            self.skipTest("needs ffmpeg, to make a second file at another speed")
         import shutil, tempfile
         folder = tempfile.mkdtemp()
         try:
