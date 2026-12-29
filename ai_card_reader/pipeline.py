@@ -16,7 +16,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import local_tts, text as T
+from . import encode, local_tts, text as T
 
 
 @dataclass(frozen=True)
@@ -262,7 +262,7 @@ class Pipeline:
                 finally:
                     with self._lock:
                         self._reviewing -= 1
-            return _compress(tmp_wav, path)
+            return _compress(tmp_wav, path, encode.find_ffmpeg(self.local.folder))
 
     # A card side
     ####################################################################
@@ -367,17 +367,12 @@ class Pipeline:
         ) / (1024 * 1024)
 
 
-def _compress(wav_path: str, m4a_path: str) -> str:
-    """Converts the WAV to a small AAC file with macOS's afconvert (about 8x smaller).
+def _compress(wav_path: str, m4a_path: str, ffmpeg: str | None = None) -> str:
+    """Converts the WAV to a small AAC file (about 8x smaller).
     If that isn't possible the WAV is kept instead. Returns the path of the file kept."""
     tmp = m4a_path + f".{threading.get_ident()}.tmp.m4a"
     try:
-        subprocess.run(
-            ["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "64000", wav_path, tmp],
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
+        encode.to_aac(wav_path, tmp, 64000, ffmpeg, timeout=30)
         os.replace(tmp, m4a_path)
         os.remove(wav_path)
         return m4a_path

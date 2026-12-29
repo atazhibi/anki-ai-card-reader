@@ -32,7 +32,7 @@ Formerly "AI Card Reader". An independent project, not affiliated with or endors
 - **Anki 25.07 or later** is recommended (the voice is built with the Python that ships with
   it). On older versions a Python 3.10 to 3.13 installed on the Mac is used instead.
 - About 600 MB of disk space and an internet connection for the one-time voice download.
-- Optional: `brew install ffmpeg`, so that phone audio follows your reading speed.
+- Nothing else to install: the audio tool that phone audio needs (ffmpeg) comes with the voice.
 
 ## Install
 

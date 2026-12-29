@@ -7,6 +7,16 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from ai_card_reader import phone, text as T  # noqa: E402
 
+
+
+def tone(path, seconds=0.5):
+    """A short WAV file to stand for a reading."""
+    import math, struct, wave
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+        w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i * 0.11))) for i in range(int(24000 * seconds))))
+
+
 FRONT = "<div>{{tts en_US voices=Apple_Samantha speed=1.3:cloze:Text }}{{cloze:Text}}</div>\n<!--\nANKIHUB_END\n-->"
 
 
@@ -35,6 +45,7 @@ class TemplateLines(unittest.TestCase):
 
 
 class OpenFiles(unittest.TestCase):
+    @unittest.skipUnless(os.path.isdir("/dev/fd"), "open files can't be counted on this system")
     def test_the_records_file_is_closed_after_every_use(self):
         import shutil, subprocess, tempfile
         folder = tempfile.mkdtemp()
@@ -42,7 +53,7 @@ class OpenFiles(unittest.TestCase):
             media = os.path.join(folder, "media")
             os.makedirs(media)
             wav = os.path.join(folder, "a.wav")
-            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", wav], check=True)
+            tone(wav)
             phones = phone.Phone(folder)
             phones.export(wav, media, phone.file_name(1, "question"), 1.0)
             before = len(os.listdir("/dev/fd"))
@@ -73,7 +84,7 @@ class SuspendedCards(unittest.TestCase):
                 name = letter * 64 + ".wav"
                 os.makedirs(os.path.join(audio, name[:2]))
                 stored.append(os.path.join(audio, name[:2], name))
-                subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[-1]], check=True)
+                tone(stored[-1])
             other = os.path.join(media, "lecture.m4a")
             shutil.copy(stored[0], other)
             phones = phone.Phone(folder)
@@ -90,7 +101,7 @@ class SuspendedCards(unittest.TestCase):
             self.assertTrue(os.path.exists(stored[1]))
             self.assertEqual(phones.cards(), 1)
             # the card comes back: its file is made again
-            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[0]], check=True)
+            tone(stored[0])
             self.assertTrue(phones.export(stored[0], media, q1, 1.0))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -102,7 +113,7 @@ class SuspendedCards(unittest.TestCase):
             name = letter * 64 + ".wav"
             os.makedirs(os.path.join(audio, name[:2]))
             stored[letter] = os.path.join(audio, name[:2], name)
-            subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", "/System/Library/Sounds/Tink.aiff", stored[letter]], check=True)
+            tone(stored[letter])
         return audio, stored
 
     def test_a_replaced_reading_is_dropped_unless_shared(self):
@@ -189,6 +200,67 @@ class PlainWording(unittest.TestCase):
 
     def test_the_users_own_fixes(self):
         self.assertEqual(T.say_as("C difficile toxin", {"Difficile": "diff iss ill ee"}), "C diff iss ill ee toxin")
+
+
+class Encoding(unittest.TestCase):
+    """Small AAC files are made with the Mac's own encoder or with ffmpeg, whichever is there."""
+
+    def setUp(self):
+        import tempfile
+        from ai_card_reader import encode
+        self.encode, self.dir = encode, tempfile.TemporaryDirectory()
+        self.wav = os.path.join(self.dir.name, "a.wav")
+        tone(self.wav, 1.0)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def seconds(self, path, ffmpeg):
+        import re, subprocess
+        out = subprocess.run([ffmpeg, "-i", path], capture_output=True, text=True).stderr
+        h, m, s = re.search(r"Duration: (\d+):(\d+):([\d.]+)", out).groups()
+        return int(h) * 3600 + int(m) * 60 + float(s)
+
+    def test_with_ffmpeg_alone(self):
+        ffmpeg = self.encode.find_ffmpeg()
+        if not ffmpeg:
+            self.skipTest("no ffmpeg on this computer")
+        real, self.encode.has_mac_encoder = self.encode.has_mac_encoder, lambda: False
+        try:
+            for speed, length in ((1.0, 1.0), (1.5, 1 / 1.5)):
+                out = os.path.join(self.dir.name, f"{speed}.m4a")
+                self.encode.to_aac(self.wav, out, 40000, ffmpeg, speed)
+                self.assertLess(os.path.getsize(out), os.path.getsize(self.wav) / 3)
+                self.assertAlmostEqual(self.seconds(out, ffmpeg), length, delta=0.12)
+        finally:
+            self.encode.has_mac_encoder = real
+
+    def test_whatever_this_computer_has(self):
+        ffmpeg = self.encode.find_ffmpeg()
+        if not self.encode.can_encode(ffmpeg):
+            self.skipTest("no encoder on this computer")
+        out = os.path.join(self.dir.name, "b.m4a")
+        self.encode.to_aac(self.wav, out, 64000, ffmpeg)
+        self.assertGreater(os.path.getsize(out), 1000)
+
+    def test_nothing_is_left_behind_when_it_fails(self):
+        out = os.path.join(self.dir.name, "c.m4a")
+        with self.assertRaises(OSError):
+            self.encode.to_aac(os.path.join(self.dir.name, "missing.wav"), out, 64000, None, 1.5)
+        self.assertFalse(os.path.exists(out))
+
+    def test_the_voices_own_ffmpeg_is_found(self):
+        folder = os.path.join(self.dir.name, "local")
+        binaries = os.path.join(folder, "venv", "lib", "python3.13", "site-packages", "imageio_ffmpeg", "binaries")
+        os.makedirs(binaries)
+        open(os.path.join(binaries, "ffmpeg-linux-x86_64-v7.0.2"), "w").close()
+        real = self.encode.shutil.which
+        self.encode.shutil.which = lambda name: None
+        try:
+            found = self.encode.find_ffmpeg(folder)
+        finally:
+            self.encode.shutil.which = real
+        self.assertTrue(found and (found.endswith("ffmpeg") or "imageio_ffmpeg" in found))
 
 
 if __name__ == "__main__":

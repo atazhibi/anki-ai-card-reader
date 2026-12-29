@@ -34,7 +34,7 @@ from aqt.qt import (
 )
 from .main import askUser, showInfo, tooltip
 
-from . import main, phone
+from . import local_tts, main, phone
 from .local_tts import LocalError
 from .pipeline import Lines, Settings
 
@@ -159,7 +159,7 @@ def turn_on() -> None:
         "The templates' own robotic text-to-speech is switched off so cards aren't read twice. "
         "A copy of the templates is saved first, and turning this off puts everything back.\n\n"
         f"The files are made at your current speed ({speed:g}x). "
-        + ("" if phones.ffmpeg else "(ffmpeg isn't installed, so they can't be sped up: run 'brew install ffmpeg' for that.) ")
+        + ("" if phones.ffmpeg else "(Until a small audio tool has finished downloading they are made at normal speed.) ")
         + "A card that has no file yet is simply silent on the phone.",
         title="StepSpeak",
     ):
@@ -892,6 +892,9 @@ def on_profile_open() -> None:
     except Exception as e:
         print("StepSpeak: couldn't check the card templates:", repr(e))
     refresh()
+    if is_on() and not phones.ffmpeg and main.pipeline.local.installed():
+        # a voice installed by an earlier version came without the tool that sets the speed
+        main.workers.submit(main.safely(lambda: local_tts.add_ffmpeg(main.pipeline.local.folder)))
     audio_dir = main.pipeline.audio_dir
     QTimer.singleShot(12000, main.safely(lambda: main.workers.submit(phones.note_sources, audio_dir)))
     QTimer.singleShot(20000, main.safely(auto_prepare))

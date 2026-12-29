@@ -24,6 +24,8 @@ from typing import Iterator
 import subprocess
 import threading
 
+from . import encode
+
 PREFIX = "_acr_"
 # Bump when the way files are encoded changes, so they are all made again.
 ENCODING = "1"
@@ -36,21 +38,14 @@ def file_name(card_id: int, side: str) -> str:
     return f"{PREFIX}{card_id}_{'q' if side == 'question' else 'a'}.m4a"
 
 
-def find_ffmpeg() -> str | None:
-    """ffmpeg changes the speed without changing the pitch. Anki doesn't see Homebrew's PATH."""
-    for path in (shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
-        if path and os.path.exists(path):
-            return path
-    return None
-
-
 class Phone:
     def __init__(self, folder: str) -> None:
         self.work_dir = os.path.join(folder, "phone_tmp")
         os.makedirs(self.work_dir, exist_ok=True)
         self._db_path = os.path.join(folder, "phone.db")
         self._lock = threading.Lock()
-        self.ffmpeg = find_ffmpeg()
+        self._voice_folder = os.path.join(folder, "local")
+        self._ffmpeg: str | None = None
         with self._db() as db:
             # which reading (and speed) each file in the media folder was made from
             db.execute("create table if not exists files (name text primary key, made_from text not null)")
@@ -69,6 +64,13 @@ class Phone:
                 yield db
         finally:
             db.close()
+
+    @property
+    def ffmpeg(self) -> str | None:
+        """ffmpeg changes the speed without changing the pitch. It may arrive later, with the voice."""
+        if not self._ffmpeg:
+            self._ffmpeg = encode.find_ffmpeg(self._voice_folder)
+        return self._ffmpeg
 
     def speed_built_in(self, speed: float) -> float:
         """The speed the files will really have: without ffmpeg they stay at normal speed."""
@@ -134,18 +136,9 @@ class Phone:
 
     def _convert(self, source: str, target: str, speed: float) -> None:
         """A small AAC file of the source, sped up. Falls back to a plain copy."""
+        ffmpeg = self.ffmpeg
         try:
-            wav = source
-            if abs(speed - 1.0) > 0.01 and self.ffmpeg:
-                wav = target + ".wav"
-                subprocess.run(
-                    [self.ffmpeg, "-v", "error", "-y", "-i", source, "-filter:a", f"atempo={speed:.3f}", "-ac", "1", wav],
-                    check=True, capture_output=True, timeout=60,
-                )
-            subprocess.run(
-                ["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", BITRATE, wav, target],
-                check=True, capture_output=True, timeout=60,
-            )
+            encode.to_aac(source, target, int(BITRATE), ffmpeg, speed if ffmpeg else 1.0)
         except (OSError, subprocess.SubprocessError):
             if not source.endswith(".m4a"):
                 raise

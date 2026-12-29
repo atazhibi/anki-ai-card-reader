@@ -19,6 +19,11 @@ import sys
 import threading
 from typing import Callable
 
+try:
+    from . import encode
+except ImportError:  # loaded on its own, outside the add-on package
+    import encode
+
 MODEL_NAME = "kokoro-v1.0"
 LEXICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lexicon")
 
@@ -47,7 +52,7 @@ def background_plan() -> tuple[int, int]:
 
 _RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 MODEL_FILES = {"kokoro-v1.0.onnx": 300_000_000, "voices-v1.0.bin": 20_000_000}  # name: smallest plausible size
-PACKAGES = ["kokoro-onnx>=0.5,<1", "soundfile"]
+PACKAGES = ["kokoro-onnx>=0.5,<1", "soundfile", encode.PACKAGE]
 
 # The English voices of Kokoro v1.0, best-rated first within each group.
 VOICES = {
@@ -257,6 +262,15 @@ def install(folder: str, say: Callable[[str], None] = print) -> None:
         os.replace(tmp, path)
     if not engine.installed():
         raise LocalError("The voice model didn't download completely. Please try again.")
+
+
+def add_ffmpeg(folder: str) -> bool:
+    """Gives a voice installed by an earlier version its own ffmpeg (a download of about 50 MB),
+    which phone audio needs to follow the reading speed. True if there is one afterwards."""
+    engine = Engine(folder)
+    if not encode.find_ffmpeg(folder) and os.path.exists(engine.python):
+        _run([engine.python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", encode.PACKAGE], timeout=600)
+    return bool(encode.find_ffmpeg(folder))
 
 
 def _run(command: list[str], timeout: float = 300) -> None:
