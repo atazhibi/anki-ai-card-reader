@@ -81,7 +81,7 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
-SUPPORTED = ("darwin", "linux")  # the systems the voice has been run and tested on
+SUPPORTED = ("darwin", "linux", "win32")  # the systems the voice has been run and tested on
 
 
 def supported() -> bool:

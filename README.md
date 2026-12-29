@@ -1,14 +1,14 @@
 # StepSpeak: AnKing Step Deck Reader for Anki
 
 Reads your cards aloud during review in a natural, human-sounding voice that runs on your own
-Mac. It is free, works offline, and needs no account or API key. Built for medical students
+computer. It is free, works offline, and needs no account or API key. Built for medical students
 using the AnKing Step deck, and it works with any deck.
 
 Formerly "AI Card Reader". An independent project, not affiliated with or endorsed by AnKing.
 
 ## What it does
 
-- **Natural voice, on your Mac.** Uses the open Kokoro voice model (28 English voices,
+- **Natural voice, on your own computer.** Uses the open Kokoro voice model (28 English voices,
   American and British). Nothing is sent anywhere; there is nothing to pay.
 - **Says medical text the way a physician would.** `t(9;22)` is "translocation 9 22",
   `↑ Ca2+` is "increased calcium", `CN VII` is "cranial nerve seven", `mEq/L` is "milliequivalents per liter".
@@ -19,7 +19,7 @@ Formerly "AI Card Reader". An independent project, not affiliated with or endors
   (`diff iss ill ee`), listen, save. It applies to every card.
 - **Cloze-aware.** The question side says "blank" for the hidden answer; the answer side says
   the answer. On AnKing "one by one" cards each answer is read only when you reveal it.
-- **iPhone and iPad.** AnkiMobile can't run add-ons, so the Mac prepares a small audio file
+- **iPhone and iPad.** AnkiMobile can't run add-ons, so your computer prepares a small audio file
   per card and Anki's normal sync carries it to your phone. A "Phone audio" link in Anki's top
   bar shows how far along it is and when to sync.
 - Speed control (1x to 2.5x), a replay key, a key to hear the Extra field, and audio prepared
@@ -27,10 +27,12 @@ Formerly "AI Card Reader". An independent project, not affiliated with or endors
 
 ## Requirements
 
-- **macOS.** Developed and tested on an Apple-silicon Mac. Windows and Linux are not supported
-  yet: the add-on loads there and says so.
+- **macOS, Windows or Linux.** Developed and used daily on an Apple-silicon Mac. Windows and
+  Linux support is new: the voice is installed and a card read on both at every change (by
+  automated tests, on 64-bit Intel/AMD machines), but it has had little everyday use there yet.
+  Please report problems.
 - **Anki 25.07 or later** is recommended (the voice is built with the Python that ships with
-  it). On older versions a Python 3.10 to 3.13 installed on the Mac is used instead.
+  it). On older versions a Python 3.10 to 3.13 installed on the computer is used instead.
 - About 600 MB of disk space and an internet connection for the one-time voice download.
 - Nothing else to install: the audio tool that phone audio needs (ffmpeg) comes with the voice.
 
@@ -63,7 +65,7 @@ Choose *Tools > StepSpeak > iPhone and iPad > Read cards on iPhone and iPad too*
 adds one hidden line to the end of your card templates (a backup is saved first, and "Turn off"
 removes it again), switches off the templates' own text-to-speech so cards aren't read twice, and
 starts preparing the cards due in the next few days, today's cards first. When "Phone audio" in
-Anki's top bar says "sync now", sync the Mac, then sync the phone.
+Anki's top bar says "sync now", sync the computer, then sync the phone.
 
 If something goes wrong, *Tools > StepSpeak > Show error log* has the details.
 

@@ -1,4 +1,4 @@
-**StepSpeak** reads cards aloud during review with a natural voice that runs on this Mac (free, offline, no account), and can put the readings on your iPhone and iPad. Most of this is easier to change in **Tools > StepSpeak**.
+**StepSpeak** reads cards aloud during review with a natural voice that runs on this computer (free, offline, no account), and can put the readings on your iPhone and iPad. Most of this is easier to change in **Tools > StepSpeak**.
 
 - `enabled`: master switch. Also Tools > StepSpeak, or `toggle_shortcut` during review.
 - `local_voice`: the voice, such as `af_heart` (American female), `am_michael` (American male) or `bm_george` (British male). All 28 are in Tools > StepSpeak > Voice.
@@ -22,7 +22,7 @@ The voice looks each word up before saying it: first in `lexicon/medical.json` (
 
 ## iPhone and iPad (Tools > StepSpeak > iPhone and iPad)
 
-AnkiMobile can't run add-ons, so this Mac makes one small audio file per card side, named after the card (`_acr_<card id>_q.m4a`), and Anki's normal sync carries them over. A hidden line at the end of your card templates plays them. **Show progress…** says how far along it is and when to sync.
+AnkiMobile can't run add-ons, so this computer makes one small audio file per card side, named after the card (`_acr_<card id>_q.m4a`), and Anki's normal sync carries them over. A hidden line at the end of your card templates plays them. **Show progress…** says how far along it is and when to sync.
 
 - `phone_sync`: whether this is on. Turn it on and off from the menu, not here: the menu also changes the card templates.
 - `phone_auto_days`: cards due within this many days are prepared automatically in the background after Anki opens and after each sync. `-1` turns that off.

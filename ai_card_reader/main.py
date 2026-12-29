@@ -631,7 +631,7 @@ def install_local_voice(then: Callable[[], None] | None = None) -> None:
         tooltip("The voice is already installed.")
         return
     if not local_tts.supported():
-        showInfo("StepSpeak's voice runs on Mac and Linux only for now, so it can't read cards on this computer yet.")
+        showInfo("StepSpeak's voice runs on Mac, Windows and Linux only for now, so it can't read cards on this computer yet.")
         return
     if not askUser(
         f"Install the voice for StepSpeak?\n\nIt runs on {HERE}, costs nothing and works offline. "
