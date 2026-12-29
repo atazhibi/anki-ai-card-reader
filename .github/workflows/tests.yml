@@ -38,3 +38,25 @@ jobs:
             echo "::endgroup::"
           done
           exit $status
+
+  voice:
+    name: Voice, start to finish (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Keep the voice model between runs
+        uses: actions/cache@v4
+        with:
+          path: voice/model
+          key: kokoro-v1.0-model
+          enableCrossOsArchive: true
+      - name: Install the voice and read a card
+        shell: bash
+        run: python ai_card_reader/tests/voice_check.py voice
