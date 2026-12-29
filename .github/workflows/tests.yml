@@ -59,4 +59,6 @@ jobs:
           enableCrossOsArchive: true
       - name: Install the voice and read a card
         shell: bash
-        run: python ai_card_reader/tests/voice_check.py voice
+        run: |
+          python -m pip install --quiet requests   # Anki ships it; a bare Python doesn't
+          python ai_card_reader/tests/voice_check.py voice
