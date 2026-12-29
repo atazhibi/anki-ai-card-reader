@@ -231,7 +231,7 @@ def find_python() -> str | None:
             sorted(glob.glob(os.path.join(anki, "python", "*", "python.exe")), reverse=True)
             + [os.path.join(sys.base_prefix, "python.exe")]
             + sorted(glob.glob(os.path.join(home, "AppData", "Local", "Programs", "Python", "Python3*", "python.exe")), reverse=True)
-            + [shutil.which("python") or "", shutil.which("python3") or ""]
+            + [encode.which("python") or "", encode.which("python3") or ""]
         )
     else:
         programs = "Library/Application Support/AnkiProgramFiles" if sys.platform == "darwin" else ".local/share/AnkiProgramFiles"
@@ -240,7 +240,7 @@ def find_python() -> str | None:
             + [os.path.join(sys.base_prefix, "bin", "python3")]
             + ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
             + [os.path.join(home, d, "bin", "python3") for d in ("miniforge3", "miniconda3", "anaconda3")]
-            + [shutil.which("python3") or "", "/usr/bin/python3"]
+            + [encode.which("python3") or "", "/usr/bin/python3"]
         )
     for path in candidates:
         if not path or not os.path.exists(path):

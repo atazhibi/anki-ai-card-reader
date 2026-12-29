@@ -16,17 +16,41 @@ AFCONVERT = "/usr/bin/afconvert"
 PACKAGE = "imageio-ffmpeg"  # a pip package that carries an ffmpeg program for Mac, Windows and Linux
 
 
-def find_ffmpeg(voice_folder: str | None = None) -> str | None:
-    """An ffmpeg on this computer (Anki doesn't see Homebrew's PATH), else the voice's own copy."""
-    for path in (shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
-        if path and os.path.exists(path):
-            return path
+def which(name: str) -> str | None:
+    """Like shutil.which, but never from the folder Anki happens to be working in. On Windows a
+    program is otherwise looked for there first, and Anki works inside the media folder, where
+    a shared deck could have left a file called ffmpeg.exe or python.exe."""
+    def same(folder: str) -> str:
+        return os.path.normcase(os.path.realpath(folder))
+
+    here = same(os.getcwd())
+    folders = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.isabs(d) and same(d) != here]
+    if not folders:
+        return None
+    found = shutil.which(name, path=os.pathsep.join(folders))
+    if not found or not os.path.isabs(found) or same(os.path.dirname(found)) == here:
+        return None
+    return found
+
+
+def _own_ffmpeg(voice_folder: str | None) -> str | None:
     if voice_folder:
         for packages in ("lib/python*/site-packages", "Lib/site-packages"):
             found = sorted(glob.glob(os.path.join(voice_folder, "venv", packages, "imageio_ffmpeg", "binaries", "ffmpeg-*")))
             if found:
                 return found[-1]
     return None
+
+
+def find_ffmpeg(voice_folder: str | None = None) -> str | None:
+    """The ffmpeg to use. On Windows the voice's own copy comes first; elsewhere one already on
+    the computer does (Anki doesn't see Homebrew's PATH, so its usual places are tried too)."""
+    if sys.platform == "win32":
+        return _own_ffmpeg(voice_folder) or which("ffmpeg")
+    for path in (which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
+        if path and os.path.exists(path):
+            return path
+    return _own_ffmpeg(voice_folder)
 
 
 def has_mac_encoder() -> bool:

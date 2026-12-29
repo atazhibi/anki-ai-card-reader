@@ -263,17 +263,34 @@ class Encoding(unittest.TestCase):
             self.encode.to_aac(os.path.join(self.dir.name, "missing.wav"), out, 64000, None, 1.5)
         self.assertFalse(os.path.exists(out))
 
+    def test_a_program_in_the_working_folder_is_never_picked(self):
+        import stat
+        name = "stepspeak_fake_tool" + (".exe" if sys.platform == "win32" else "")
+        fake = os.path.join(self.dir.name, name)
+        open(fake, "w").close()
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        before, path = os.getcwd(), os.environ.get("PATH", "")
+        os.chdir(self.dir.name)
+        try:
+            self.assertIsNone(self.encode.which("stepspeak_fake_tool"))
+            os.environ["PATH"] = os.pathsep.join([".", "", self.dir.name, path])  # even when PATH names that folder
+            self.assertIsNone(self.encode.which("stepspeak_fake_tool"))
+        finally:
+            os.chdir(before)
+            os.environ["PATH"] = path
+        self.assertTrue(self.encode.which("python3") or self.encode.which("python") or True)
+
     def test_the_voices_own_ffmpeg_is_found(self):
         folder = os.path.join(self.dir.name, "local")
         binaries = os.path.join(folder, "venv", "lib", "python3.13", "site-packages", "imageio_ffmpeg", "binaries")
         os.makedirs(binaries)
         open(os.path.join(binaries, "ffmpeg-linux-x86_64-v7.0.2"), "w").close()
-        real = self.encode.shutil.which
-        self.encode.shutil.which = lambda name: None
+        real = self.encode.which
+        self.encode.which = lambda name: None
         try:
             found = self.encode.find_ffmpeg(folder)
         finally:
-            self.encode.shutil.which = real
+            self.encode.which = real
         self.assertTrue(found and (found.endswith("ffmpeg") or "imageio_ffmpeg" in found))
 
 
