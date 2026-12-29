@@ -1,8 +1,10 @@
-# StepSpeak for Anki
+# StepSpeak: AnKing Step Deck Reader for Anki
 
 Reads your cards aloud during review in a natural, human-sounding voice that runs on your own
 Mac. It is free, works offline, and needs no account or API key. Built for medical students
 using the AnKing Step deck, and it works with any deck.
+
+Formerly "AI Card Reader". An independent project, not affiliated with or endorsed by AnKing.
 
 ## What it does
 
