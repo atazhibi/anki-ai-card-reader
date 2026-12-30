@@ -207,7 +207,7 @@ class PlainWording(unittest.TestCase):
             ("chest X-ray; penicillin V; administered IV", "chest X-ray; penicillin V; administered IV"),
             ("S. aureus spp.", "S aureus species"),
             ("CD4+ T cells in an HIV+ patient", "CD4 positive T cells in an HIV positive patient"),
-            ("lower 1/3; BP 140/90; BRCA1/2", "lower one third; BP 140 over 90; BRCA1 or 2"),
+            ("lower 1/3; BP 140/90; BRCA1/2", "lower one third; blood pressure 140 over 90; BRCA1 or 2"),
             ("Sjögren", "Sjogren"),
         ):
             self.assertEqual(T.plain_speakable(text), said)

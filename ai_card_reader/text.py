@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import difflib
 import re
+import threading
 import unicodedata
 from dataclasses import dataclass
 
@@ -179,7 +180,52 @@ def question_text(marked: str, blank_word: str = "blank") -> str:
     text = MARKED.sub(f" {blank_word} ", marked)
     # two hidden answers side by side are one blank to the listener
     text = re.sub(rf"\b{re.escape(blank_word)}(\s+{re.escape(blank_word)}\b)+", blank_word, text)
-    return _tidy(text)
+    text = _tidy(text)
+    # "What type of vaccine is used for tetanus? blank": someone quizzing you stops at the question
+    asked = re.match(rf"(?s)(.*\?[\"')\]]*)(?:\s*{re.escape(blank_word)}[\s,.;]*(?:(?:and|or)\b[\s,.;]*)?)+$", text)
+    if asked and re.search(r"\w", asked.group(1)):
+        text = asked.group(1)
+    return asides(text)
+
+
+# Brackets
+########################################################################
+# How a person reading a card aloud treats brackets: an aside gets a pause on each side, and a
+# note meant for the eye is left out. Measured on 40 card sentences, the voice pauses for
+# brackets only some of the time (none at all in a quarter of them); a dash is the mark it
+# pauses for most reliably.
+
+_FOR_THE_EYE = re.compile(
+    r"(?i)\s*\((?:(?:as )?(?:pictured|shown|seen|picture|image|imaging|figure|photo)(?: below| above| here)?"
+    r"|see (?:[\w-]+ ){0,3}(?:image|figure|picture|photo|below|above)|(?:[\w-]+ ){0,3}below(?:; [\w ]*arrows?)?"
+    r"|(?:[\w-]+ )?arrows?)\)"
+)
+_ASIDE = re.compile(r"(?<![^\s\"'—(])\(([^()]*)\)(?=[\s.,;:?!\"')]|$)")
+_PAUSE = "—"
+
+
+def asides(text: str) -> str:
+    """Brackets as they are said: "syndrome of menopause (atrophic vaginitis) increases" becomes
+    "syndrome of menopause — atrophic vaginitis — increases"."""
+    if "(" not in text:
+        return text
+    text = _FOR_THE_EYE.sub("", text)
+
+    def spoken(m: re.Match) -> str:
+        inner = m.group(1).strip(" ,;")
+        if not inner:
+            return ""
+        before = m.string[:m.start()].rstrip()
+        after = m.string[m.end():].lstrip()
+        opens = "" if not before or before[-1] in ".?!:;—" else _PAUSE + " "
+        if re.fullmatch(r"\d{1,2}|[A-Za-z]", inner):  # "(1) NSAIDs. (2) Steroids", "is it (a) or (b)?": said as they are
+            return inner if opens or not after or not after[0].isalnum() else inner + ","
+        closes = "" if not after or after[0] in ".,;:?!" else " " + _PAUSE
+        return opens + inner + closes
+
+    for _ in range(2):  # a bracket inside a bracket
+        text = _ASIDE.sub(spoken, text)
+    return _tidy(re.sub(rf"{_PAUSE}\s*{_PAUSE}", _PAUSE, text))
 
 
 _LETTER = r"[^\W_]"  # a letter or digit
@@ -200,12 +246,12 @@ def hidden_answers(marked: str) -> list[str]:
 def answer_text(marked: str, whole_sentence: bool) -> str:
     """What to say on the answer side: just the hidden answers, or the full sentence."""
     if whole_sentence or OPEN not in marked:
-        return _tidy(marked.replace(OPEN, " ").replace(CLOSE, " "))
+        return asides(_tidy(marked.replace(OPEN, " ").replace(CLOSE, " ")))
     seen: list[str] = []
     for a in hidden_answers(marked):
         if a not in seen:
             seen.append(a)
-    return ". ".join(seen)
+    return asides(". ".join(seen))
 
 
 # Wording
@@ -331,6 +377,12 @@ _SAY = {
     "PNa": "plasma sodium", "UOsm": "urine osmolality", "ATTRmt": "ATTR mutant", "ATTRwt": "ATTR wild type",
     "TgAbs": "TG antibodies", "TPOAbs": "TPO antibodies", "TRAbs": "TR antibodies", "TRAb": "TR antibody",
     "HBs": "HB S", "ddl": "DDI", "ddI": "DDI",
+    # shorthand that is said in full when read aloud
+    "vWF": "von Willebrand factor", "VWF": "von Willebrand factor", "vWD": "von Willebrand disease",
+    "VWD": "von Willebrand disease", "BP": "blood pressure", "HR": "heart rate", "HF": "heart failure",
+    "HSR": "hypersensitivity reaction", "HSRs": "hypersensitivity reactions", "MSK": "musculoskeletal",
+    "T1DM": "type 1 diabetes mellitus", "T2DM": "type 2 diabetes mellitus", "Hct": "hematocrit",
+    "SOB": "shortness of breath", "AMS": "altered mental status", "GAS": "group A strep", "5-HT": "serotonin",
     "HAMAARTOMAS": "hamartomas", "DUMBBELSS": "dumbbells", "TRAPSS": "traps", "DRAAINS": "drains",
     "HHELPSSS": "helps", "SSSTOP": "stop", "HHAVOCS": "havocs", "CHuGG": "chug", "HARDASS": "hard ass",
 }
@@ -344,6 +396,32 @@ _COMBINED_DRUGS = (
     "|sulfadoxine\\s?/\\s?pyrimethamine|lumacaftor\\s?/\\s?ivacaftor|olanzapine\\s?/\\s?fluoxetine"
 )
 _alt = lambda d: "|".join(re.escape(k) for k in sorted(d, key=len, reverse=True))  # noqa: E731
+_now = threading.local()  # .answers: the hidden answers of the card being worded, in lower case
+
+
+def _within(words: str, text: str) -> bool:
+    return re.search(rf"(?<![a-z]){re.escape(words)}(?![a-z])", text) is not None
+
+
+def _say(m: re.Match) -> str:
+    """The full words for a piece of shorthand, unless the card uses it for something else or
+    saying it in full would give a hidden answer away."""
+    short, full = m.group(1), _SAY[m.group(1)]
+    low = full.lower()
+    respelt = " " not in full and len(short) > 5  # a mnemonic such as "HAMAARTOMAS", not shorthand
+    if not respelt and any(_within(a, low) or _within(low, a) for a in getattr(_now, "answers", ())):
+        return short  # "HTN is short for [...]": the question must not say "hypertension"
+    before, after = m.string[:m.start()], m.string[m.end():]
+    if before.endswith("(") and after.startswith(")"):
+        # "homologous recombination (HR)" is not heart rate: the card says what it stands for
+        letters = [c for c in short.lower() if c.isalpha()]
+        words = re.findall(r"[A-Za-z]+", before)[-len(letters):]
+        if len(full.split()) == len(letters) and [w[0].lower() for w in words] == letters \
+                and " ".join(words).lower().rstrip("s") != low.rstrip("s"):
+            return short
+    return full
+
+
 _THIRDS = {"2": "half", "3": "third", "4": "quarter", "5": "fifth", "6": "sixth", "8": "eighth", "10": "tenth"}
 _SENTENCE_START = re.compile(r"[.?!;]\s")
 
@@ -527,7 +605,8 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"\bkB(?= (?:elements?|sites?|binding))"), "kappa B"),
     (re.compile(r"(?<=[a-z])-DH\b"), " dehydrogenase"),
     (re.compile(r"\bHE-MAN\b"), "he-man"),
-    (re.compile(rf"(?<![A-Za-z0-9])({_alt(_SAY)})(?![A-Za-z0-9])"), lambda m: _SAY[m.group(1)]),
+    (re.compile(rf"(?<![A-Za-z0-9])({_alt(_SAY)})(?![A-Za-z0-9])"), _say),
+    (re.compile(r"\b([Tt]ype (?:1|2|one|two) )DM\b"), r"\1diabetes mellitus"),
     (re.compile(r"\bHbA1c\b"), "hemoglobin A1c"),
     (re.compile(r"\bHb(?=[A-Z]{1,2}\d?\b)"), "hemoglobin "),
     (re.compile(r"\bHBsAg\b"), "hepatitis B surface antigen"),
@@ -604,7 +683,8 @@ _RULES: list[tuple[re.Pattern, object]] = [
     (re.compile(r"(?<=[a-z])/(?=[a-z])"), " or "),
     (re.compile(r"\^"), " "),
 ]
-_SAID_TWICE = re.compile(r"(?i)\b([\w-]+(?: [\w-]+){0,3}) \(\1\)")
+# "von Willebrand factor (vWF)" would otherwise say the same words twice
+_SAID_TWICE = re.compile(r"(?i)\b([\w-]+(?: [\w-]+){0,3})(s?) \(\1s?\)")
 _GLUED_GREEK_AFTER = re.compile(r"(?<![a-z])(alpha|beta|gamma|delta|kappa|epsilon|lambda|sigma|omega)(?=[A-Z])")
 _GLUED_GREEK_BEFORE = re.compile(r"(?<=[A-Za-z])(?<![a-z]{2})(alpha|beta|gamma|delta|kappa|epsilon)(?![a-z])")
 _ONE_UNIT = re.compile(
@@ -736,10 +816,14 @@ def _marks_onto(plain: str, marked: str) -> str:
 
 def plain_speakable(text: str) -> str:
     """Says symbols, units and shorthand in words. Hidden-answer marks stay around the same words."""
-    marked = _speakable(text)
-    if OPEN not in text:
-        return marked
-    return _marks_onto(_speakable(text.replace(OPEN, "").replace(CLOSE, "")), marked)
+    _now.answers = [a.strip().lower() for a in MARKED.findall(text) if len(a.strip()) > 3]
+    try:
+        marked = _speakable(text)
+        if OPEN not in text:
+            return marked
+        return _marks_onto(_speakable(text.replace(OPEN, "").replace(CLOSE, "")), marked)
+    finally:
+        _now.answers = []
 
 
 def _speakable(text: str) -> str:
@@ -765,7 +849,7 @@ def _speakable(text: str) -> str:
     text = _ACCENTS.sub("", unicodedata.normalize("NFD", text))
     text = re.sub(r"[ \t]+", " ", text).strip()
     text = _ONE_UNIT.sub(r"1 \1\2", text)  # "1 centimeter", not "1 centimeters"
-    return _SAID_TWICE.sub(r"\1", text)
+    return _SAID_TWICE.sub(r"\1\2", text)
 
 
 def say_as(text: str, words: dict[str, str]) -> str:
@@ -774,4 +858,5 @@ def say_as(text: str, words: dict[str, str]) -> str:
         return text
     lookup = {k.lower(): v for k, v in words.items()}
     pattern = "|".join(re.escape(k) for k in sorted(lookup, key=len, reverse=True))
-    return re.sub(rf"(?i)(?<![A-Za-z])(?:{pattern})(?![A-Za-z])", lambda m: lookup[m.group(0).lower()], text)
+    said = re.sub(rf"(?i)(?<![A-Za-z])(?:{pattern})(?![A-Za-z])", lambda m: lookup[m.group(0).lower()], text)
+    return _SAID_TWICE.sub(r"\1\2", said)  # the user's "vWF" after the card's own "von Willebrand factor"

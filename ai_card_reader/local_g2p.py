@@ -213,9 +213,33 @@ A_WAVE_AFTER = frozenset("the tall prominent absent giant cannon large no and".s
 def _clear_ending(ps: str) -> str:
     """A last "eye" sound gets its stress mark (fungi, coli, villi): the voice learned such words
     with the mark, and without it the ending is often swallowed."""
-    if ps.endswith("I") and len(ps) > 3 and " " not in ps and ps[-2] not in "ˌˈ" and sum(c in VOWELS for c in ps) >= 2:
-        return ps[:-1] + "ˌI"
+    if " " in ps or len(ps) <= 3 or sum(c in VOWELS for c in ps) < 2:
+        return ps
+    if ps.endswith("I") and ps[-2] not in "ˌˈ":
+        ps = ps[:-1] + "ˌI"
+    # The same for a last "oy" (toxoid, sarcoid, cuboid): thyroid and steroid carry the mark in
+    # the dictionary, and the few that don't come out nearer "toxid".
+    ps = _LAST_OY.sub("ˌY", ps)
+    # A word that opens with an unstressed "ay", "eye" or "oh" running straight into a stressed
+    # vowel (aorta, aortic, Aedes, iatrogenic): the opening shrinks to a glide, "yorta". Measured,
+    # the "ay" of aorta lasts 20 ms at reading speed without the mark and 125 ms with it.
+    if ps[0] in "AIO" and ps[1] in "ˈˌ" and ps[2] in VOWELS:
+        ps = "ˌ" + ps
     return ps
+
+
+def _latin_ae(word: str, ps: str) -> str:
+    """Latin names and plurals in -ae end in "ay": pneumoniae "new-MOH-nee-ay", viridae, larvae.
+    English medicine says "ee" as often; "ay" is the one asked for, and it is used throughout."""
+    low = word.lower()
+    if len(low) < 5 or not low.endswith("ae") or low in ("algae",) or " " in ps:
+        return ps
+    m = _AE_END.search(ps)
+    return ps[:m.start()] + "ˌA" if m else ps
+
+
+_AE_END = re.compile(r"[ˈˌ]?[iI]$")
+_LAST_OY = re.compile(r"(?<![ˈˌ])Y(?=[dz]{0,2}$)")
 
 
 class G2P:
@@ -612,7 +636,7 @@ class G2P:
                     )
                 sentence, n = place[i]
                 self._around = (tuple(sentences[sentence][:n]), tuple(sentences[sentence][n + 1:]))
-                ps = _clear_ending(self.sound(token, glued, (prev, after[i], at_end), future_vowel))
+                ps = _latin_ae(token, _clear_ending(self.sound(token, glued, (prev, after[i], at_end), future_vowel)))
             # words and numbers written together ("CD4", "B12") are still separate sounds
             if i + 1 < len(tokens) and kinds[i + 1] in ("word", "number"):
                 ps += " "

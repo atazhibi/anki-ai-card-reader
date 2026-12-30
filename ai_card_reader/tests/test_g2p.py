@@ -168,6 +168,25 @@ class Reviewed(unittest.TestCase):
                             ("supply", "səplˈI"), ("hi", "hˈI"), ("Golgi", "ɡˈOlʤi")):
             self.assertEqual(g.phonemes(word), sound, word)
 
+    def test_an_opening_vowel_before_a_stressed_one_is_marked(self):
+        # unmarked, the "ay" of aorta shrinks to a glide: "yorta"
+        for word, sound in (("aorta", "ˌAˈɔɹɾə"), ("aortic", "ˌAˈɔɹɾɪk"), ("iatrogenic", "ˌIˌætɹəʤˈɛnɪk"),
+                            ("oasis", "ˌOˈAsɪs"), ("area", "ˈɛɹiə"), ("idea", "Idˈiə")):
+            self.assertEqual(g.phonemes(word), sound, word)
+        self.assertEqual(g.phonemes("of the aorta"), "ʌv ði ˌAˈɔɹɾə")
+
+    def test_a_last_oy_sound_keeps_its_stress_mark(self):
+        for word, sound in (("toxoid", "tˈɑksˌYd"), ("sarcoid", "sˈɑɹkˌYd"), ("corticosteroids", "kˌɔɹɾəkOstˈɛɹˌYdz"),
+                            ("thyroid", "θˈIɹˌYd"), ("boy", "bˈY"), ("void", "vˈYd")):
+            self.assertEqual(g.phonemes(word), sound, word)
+
+    def test_latin_ae_ends_in_ay(self):
+        for word, sound in (("pneumoniae", "numˈOniˌA"), ("influenzae", "ˌɪnfluˈɛnzˌA"), ("larvae", "lˈɑɹvˌA"),
+                            ("herpesviridae", "hˌɜɹpizvˈɪɹədˌA"), ("petechiae", "pətˈikiˌA"), ("vertebrae", "vˈɜɹɾəbɹˌA"),
+                            ("algae", "ˈælʤi")):
+            self.assertEqual(g.phonemes(word), sound, word)
+        self.assertEqual(g.phonemes("Streptococcus pneumoniae is").split()[1], "numˈOniˌA")
+
     def test_the_letter_a(self):
         self.assertEqual(g.phonemes("The a wave of the venous pulse").split()[1], "ˈA")
         self.assertEqual(g.phonemes("the a and v waves").split()[1], "ˈA")

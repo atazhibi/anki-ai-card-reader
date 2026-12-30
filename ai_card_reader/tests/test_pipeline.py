@@ -94,6 +94,15 @@ class PipelineTest(unittest.TestCase):
         for spoken, again in (("No", True), ("vertigo", True), ("blood type O", True), ("No.", False), ("Yes", False), ("sodium", False)):
             self.assertEqual(bool(P._RESOUNDED8.search(spoken)), again, spoken)
 
+    def test_swallowed_vowels_are_made_again(self):
+        from ai_card_reader import pipeline as P
+        for spoken, again in (("Coarctation of the aorta", True), ("Toxoid", True), ("the aortic valve", True),
+                              ("omohyoid", True), ("steroid use", False), ("thyroid", False), ("sarcoidosis", False)):
+            self.assertEqual(bool(P._RESOUNDED9.search(spoken)), again, spoken)
+        for spoken, again in (("Streptococcus pneumoniae is a lancet-shaped diplococcus", True), ("larvae", True),
+                              ("vertebrae", False), ("algae", False), ("Mae", False), ("pneumonia", False)):
+            self.assertEqual(bool(P._RESOUNDED10.search(spoken)), again, spoken)
+
     def test_trim(self):
         for i in range(30):
             self.p.read(S, Lines(question=f"Card number {i} " + "word " * 5), "question")

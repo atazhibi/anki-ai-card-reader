@@ -128,6 +128,12 @@ _RESOUNDED7 = re.compile(
 
 # Readings that end in an "oh" sound with no full stop after it ("No", "vertigo", "ratio"): the
 # voice clipped the last sound. They are now closed like a sentence when made: "r8".
+# Words whose opening vowel or last "oy" was swallowed ("yorta", "toxid")
+_RESOUNDED9 = re.compile(
+    r"(?i)\b(?:aort\w*|aedes|iatrogenic\w*|iodoquinol|iodophors?|toxoids?|\w*corticosteroids?|choroid|\w+hyoid"
+    r"|cricothyroid|rectosigmoid|stylomastoid|dermoids?|myxoid|sarcoid|cricoarytenoid|coronoid|cuboid|glenoid)\b"
+)
+_RESOUNDED10 = re.compile(r"(?i)\b(?!algae|vertebrae)[a-z]{3,}ae\b")  # pneumoniae now ends in "ay"
 _RESOUNDED8 = re.compile(r"(?i)(?:\b\w*(?:[^aeiouw\W]o|[aeiu]o|ow|oe|eau)|\bO)[\s*\"')\]]*$")
 
 
@@ -215,6 +221,10 @@ class Pipeline:
             made += "+r7"
         if _RESOUNDED8.search(spoken):
             made += "+r8"
+        if _RESOUNDED9.search(spoken):
+            made += "+r9"
+        if _RESOUNDED10.search(spoken):
+            made += "+r10"
         h = _hash("local", s.voice_model, s.voice, made, spoken)
         return os.path.join(self.audio_dir, h[:2], h + ".m4a")
 

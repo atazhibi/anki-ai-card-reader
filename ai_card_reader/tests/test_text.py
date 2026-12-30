@@ -284,5 +284,89 @@ class SignsInsideHiddenAnswers(unittest.TestCase):
         self.assertEqual(self.say("Blow to the knee = {{c1::MCL / LCL}} tear")[1], "MCL or LCL")
 
 
+class ShorthandSaidInFull(unittest.TestCase):
+    def read(self, note, n=1):
+        said = T.plain_speakable(T.html_to_text(T.mark_cloze(note, n)))
+        return T.question_text(said), T.answer_text(said, False)
+
+    def test_shorthand_is_said_in_full(self):
+        self.assertEqual(
+            self.read("platelets bind {{c1::vWF}} using the {{c2::GPIb}} receptor"),
+            ("platelets bind blank using the GP one B receptor", "von Willebrand factor"),
+        )
+        self.assertEqual(T.plain_speakable("bradycardia (HR < 110 bpm) and BP 90/60"),
+                         "bradycardia (heart rate less than 110 beats per minute) and blood pressure 90 over 60")
+        self.assertEqual(T.plain_speakable("Type IV HSRs in type 1 DM and T2DM"),
+                         "Type four hypersensitivity reactions in type 1 diabetes mellitus and type 2 diabetes mellitus")
+        self.assertEqual(T.plain_speakable("Streptococcus pyogenes (GAS)"), "Streptococcus pyogenes (group A strep)")
+
+    def test_not_twice_when_the_card_spells_it_out(self):
+        self.assertEqual(T.plain_speakable("release of von Willebrand factor (vWF) and factor VIII"),
+                         "release of von Willebrand factor and factor eight")
+        self.assertEqual(T.plain_speakable("heart rate (HR) x blood pressure (BP)"), "heart rate x blood pressure")
+        self.assertEqual(T.plain_speakable("group A Strep (GAS) M-protein"), "group A Strep M-protein")
+        self.assertEqual(T.plain_speakable("ACE inhibitors (ACEi) or ARBs"), "ACE inhibitors or ARBs")
+        self.assertEqual(T.plain_speakable("hypersensitivity reaction (HSRs)"), "hypersensitivity reaction")
+
+    def test_the_cards_own_meaning_wins(self):
+        self.assertEqual(T.plain_speakable("the homologous recombination (HR) pathway"),
+                         "the homologous recombination (HR) pathway")
+
+    def test_a_hidden_answer_is_not_given_away(self):
+        self.assertEqual(self.read("{{c1::von Willebrand factor}} (vWF) carries factor VIII")[0], "blank — vWF — carries factor eight")
+        self.assertEqual(self.read("{{c1::von Willebrand factor}} is made here; vWF binds GPIb")[0],
+                         "blank is made here; vWF binds GP one B")
+        self.assertEqual(self.read("HTN = {{c1::hypertension}}"), ("HTN equals blank", "hypertension"))
+        self.assertEqual(T.plain_speakable("vWF binds"), "von Willebrand factor binds")  # nothing left over from the card before
+
+    def test_the_users_own_shorthand_is_not_said_twice_either(self):
+        self._users_own()
+
+    def _users_own(self):
+        words = {"tPA": "tissue plasminogen activator"}
+        self.assertEqual(T.say_as("by tissue plasminogen activator (tPA)", words), "by tissue plasminogen activator")
+        self.assertEqual(T.say_as("give tPA", words), "give tissue plasminogen activator")
+
+
+class ReadLikeSomeoneQuizzingYou(unittest.TestCase):
+    def read(self, note, n=1, whole=False):
+        said = T.plain_speakable(T.html_to_text(T.mark_cloze(note, n)))
+        return T.question_text(said), T.answer_text(said, whole)
+
+    def test_a_question_stops_at_its_question_mark(self):
+        self.assertEqual(self.read("What type of vaccine is used for Clostridium tetani?<br>{{c1::Toxoid}}"),
+                         ("What type of vaccine is used for Clostridium tetani?", "Toxoid"))
+        self.assertEqual(self.read("Which two? {{c1::A}} and {{c1::B}}")[0], "Which two?")
+        self.assertEqual(self.read("What is it? {{c1::A}} (most common)")[0], "What is it? blank — most common")
+        self.assertEqual(self.read("Is it A? {{c1::Yes}}, because of {{c2::B}}")[0], "Is it A? blank, because of B")
+        self.assertEqual(self.read("{{c1::Toxoid}}")[0], "blank")
+        self.assertEqual(self.read("What type?<br>{{c1::Toxoid}}", whole=True)[1], "What type? Toxoid")
+
+    def test_an_aside_gets_a_pause_on_each_side(self):
+        self.assertEqual(self.read("Syndrome of menopause (atrophic vaginitis) = {{c1::increased}} UTIs")[0],
+                         "Syndrome of menopause — atrophic vaginitis — equals blank UTIs")
+        self.assertEqual(self.read("The interferon-gamma release assay (IGRA) measures {{c1::interferon-gamma}}")[0],
+                         "The interferon-gamma release assay — IGRA — measures blank")
+        self.assertEqual(self.read("Median nerve ({{c1::C5-T1}}) injury")[0], "Median nerve — blank — injury")
+        self.assertEqual(self.read("{{c1::Amiodarone}} blocks T3 (and is toxic to the thyroid).")[0],
+                         "blank blocks T3 — and is toxic to the thyroid.")
+        self.assertEqual(self.read("What causes it? {{c1::Acute tubular necrosis (ATN)}}")[1], "Acute tubular necrosis — ATN")
+        self.assertEqual(T.asides('the "smiling" muscle (risorius (facial nerve)) lifts'),
+                         'the "smiling" muscle — risorius — facial nerve — lifts')
+
+    def test_what_is_not_an_aside_is_left_alone(self):
+        self.assertEqual(T.asides("anti-Rh(D) antibodies and V(D)J recombination"), "anti-Rh(D) antibodies and V(D)J recombination")
+        self.assertEqual(T.asides("Is it (a) or (b)?"), "Is it a or b?")
+        self.assertEqual(T.asides("Treatment: (1) NSAIDs. (2) Steroids (if severe)."), "Treatment: 1, NSAIDs. 2, Steroids — if severe.")
+        self.assertEqual(T.asides("no brackets here"), "no brackets here")
+        self.assertEqual(T.asides("How does prothrombin time (PT) change?"), "How does prothrombin time — PT — change?")
+        self.assertEqual(T.question_text("anemia (X-ray below)? ⟦a⟧. or. ⟦b⟧"), "anemia?")
+
+    def test_notes_for_the_eye_are_left_out(self):
+        self.assertEqual(T.asides("What is the diagnosis (pictured below)?"), "What is the diagnosis?")
+        self.assertEqual(T.asides("The lesion (see image) and the mass (yellow arrow) are benign"), "The lesion and the mass are benign")
+        self.assertEqual(T.asides("lesions (below AV node) slow it"), "lesions — below AV node — slow it")
+
+
 if __name__ == "__main__":
     unittest.main()
