@@ -182,9 +182,15 @@ def question_text(marked: str, blank_word: str = "blank") -> str:
     text = re.sub(rf"\b{re.escape(blank_word)}(\s+{re.escape(blank_word)}\b)+", blank_word, text)
     text = _tidy(text)
     # "What type of vaccine is used for tetanus? blank": someone quizzing you stops at the question
-    asked = re.match(rf"(?s)(.*\?[\"')\]]*)(?:\s*{re.escape(blank_word)}[\s,.;]*(?:(?:and|or)\b[\s,.;]*)?)+$", text)
-    if asked and re.search(r"\w", asked.group(1)):
-        text = asked.group(1)
+    at = text.rfind("?")
+    if at > 0 and re.search(r"\w", text[:at]):
+        rest = text[at + 1:].lstrip("\"')]")
+        cut = len(text) - len(rest)
+        # only blanks, "and"/"or" and punctuation after the question? (no pattern that can backtrack)
+        words = re.findall(r"\w+", rest)
+        if blank_word in words and all(w in (blank_word, "and", "or") for w in words) \
+                and not re.search(r"[^\w\s,.;]", rest):
+            text = text[:cut].rstrip()
     return asides(text)
 
 

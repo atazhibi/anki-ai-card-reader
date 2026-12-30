@@ -340,6 +340,12 @@ class ReadLikeSomeoneQuizzingYou(unittest.TestCase):
         self.assertEqual(self.read("What is it? {{c1::A}} (most common)")[0], "What is it? blank — most common")
         self.assertEqual(self.read("Is it A? {{c1::Yes}}, because of {{c2::B}}")[0], "Is it A? blank, because of B")
         self.assertEqual(self.read("{{c1::Toxoid}}")[0], "blank")
+        import time
+        began = time.time()  # a card with a great many blanks must not stall the reader
+        many = "Which? " + ", ".join(["⟦a⟧"] * 400)
+        self.assertEqual(T.question_text(many + " and more"), "Which? " + ", ".join(["blank"] * 400) + " and more")
+        self.assertEqual(T.question_text(many), "Which?")
+        self.assertLess(time.time() - began, 1.0)
         self.assertEqual(self.read("What type?<br>{{c1::Toxoid}}", whole=True)[1], "What type? Toxoid")
 
     def test_an_aside_gets_a_pause_on_each_side(self):
